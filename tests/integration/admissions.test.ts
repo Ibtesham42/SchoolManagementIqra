@@ -36,7 +36,9 @@ describe.skipIf(!enabled)("admission applications (integration)", () => {
   }
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    // Portal accounts get a session only with a recorded privacy consent (Phase 6A); staff need none.
+    const consent = roleKey === "PARENT" || roleKey === "STUDENT" ? { privacyConsentAt: new Date(), privacyConsentVersion: "1" } : {};
+    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...consent, roles: { create: { roleId: role.id } } } });
   }
   const draftInput = (over: Record<string, unknown> = {}) => ({
     academicSessionId: sessionId, classId, firstName: "Synthetic", middleName: null, lastName: `Child${Math.random().toString(36).slice(2, 7)}`, dob: "2019-05-01", gender: "FEMALE" as const, ...over,

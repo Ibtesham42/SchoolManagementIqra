@@ -38,7 +38,9 @@ describe.skipIf(!enabled)("classes and sections (integration)", () => {
   }
   async function user(suffix: string, roleKey: string, extra: { isActive?: boolean } = {}) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...extra, roles: { create: { roleId: role.id } } } });
+    // Portal accounts get a session only with a recorded privacy consent (Phase 6A); staff need none.
+    const consent = roleKey === "PARENT" || roleKey === "STUDENT" ? { privacyConsentAt: new Date(), privacyConsentVersion: "1" } : {};
+    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...consent, ...extra, roles: { create: { roleId: role.id } } } });
   }
   async function newSession(offset: number, status: "PLANNED" | "ACTIVE" = "PLANNED") {
     const s = await m.createAcademicSession(admin, sessionInput(baseYear + offset));
@@ -195,8 +197,8 @@ describe.skipIf(!enabled)("classes and sections (integration)", () => {
   });
 
   it("stale versions, capacity CHECK and FK RESTRICT are enforced", async () => {
-    const s = await newSession(16);
-    const c = await newClass(7);
+    const s = await newSession(22);
+    const c = await newClass(10);
     const [sec] = await m.createSectionsBulk(admin, { academicSessionId: s, classId: c.id, names: ["A"], capacity: null });
     await m.updateSection(admin, { id: sec.id, version: 1, name: "Lily", capacity: 25 });
     expect((await sectionOf(sec.id)).code).toBe(`${c.code}-LILY`);

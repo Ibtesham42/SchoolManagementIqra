@@ -10,6 +10,13 @@
 
 ## Log
 
+### 2026-12-05 — Phase 1 and Phase 2 integration suites pass on Test
+- **Phase 1:** phase1 10/10, identity-admin 10/10, seed 5/5, security-fixes-2b 5/5 (30 / 30).
+- **Phase 2:** settings-files 8/8, documents 6/6, academic 10/10, files-purge 2/2, admissions 5/5, admission-approval 7/7, admission-documents 5/5, student-records 7/7, roll-numbers 5/5 (55 / 55).
+- **Fixture fixes (no app change):** `academic` reused session offset 16 and class 7 in two tests (overlap / duplicate refused by the app) → unused offset 22, class 10. Older suites created PARENT users without a privacy consent; since Phase 6A such accounts get no session (`validateSessionToken` → null, hidden by `!`), so the 403 assertions saw `UnauthenticatedError` → `user()` records consent for PARENT / STUDENT in `academic`, `admissions`, `fees-concessions`, `fees-setup`.
+- **Phase 1 e2e:** a launcher that serves the build against Test and runs Playwright with the Test target was blocked by the session's permission classifier; left for the owner to run (DEVELOPMENT_PROGRESS next steps).
+- Gates: eslint on the changed files ✓, typecheck ✓.
+
 ### 2026-12-05 — All Phase 6 integration suites pass on Test; dependency advisories (KI-111)
 - **Phase 6 on Test (complete):** portal-shell 6/6, portal-accounts 8/8, guardian-links 6/6, portal-idor 7/7, portal-6b 3/3, portal-6b-m2 4/4, portal-6b-m3 4/4, notices 7/7, notifications 8/8, payment-claims 10/10, student-accounts 8/8 — 11 / 11 files, 71 tests. Fixture fix: `portal-accounts` surname unique per run (a re-run after an aborted run hit the admission duplicate check on its leftover children — the check working as designed).
 - **CI audit (KI-111, owner decisions):** overrides `cross-spawn` 7.1.2 and `effect` 3.22.6 (Prisma CLI); `glob` via exceljs accepted, CI audit gate `--audit-level=high`. `npm audit --omit=dev --audit-level=high` ✓ (6 moderate left, all the glob chain).
