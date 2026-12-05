@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { FIXTURE_DOB, freeFixtureYear } from "./fixture-year";
 import { linkTeachingEmployee, removeStaffFixtures } from "./staff-fixture";
 
 /**
@@ -17,16 +18,19 @@ const load = async () => ({
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/lib/format")),
+  ...(await import("@/lib/storage/driver")),
   ...(await import("@/modules/academic/homework.service")),
   ...(await import("@/modules/academic/calendar.service")),
   ...(await import("@/modules/students/promotion.service")),
 });
 const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof load>>);
+// Two consecutive free past years (the promotion session and the next one); children born in 1990 (DB CHECK).
+const FIXTURE_P = enabled ? await freeFixtureYear(m.prisma, 2) : 2000;
 
 describe.skipIf(!enabled)("Phase 4C homework, calendar and promotion (integration)", () => {
   const run = `pc${Date.now().toString(36)}`;
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
-  const P = 1950 + Math.floor(Math.random() * 40); // past promotion session year
+  const P = FIXTURE_P; // past promotion session year (fixture-year.ts)
   const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
   const iso = (x: Date) => x.toISOString().slice(0, 10);
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -44,6 +48,7 @@ describe.skipIf(!enabled)("Phase 4C homework, calendar and promotion (integratio
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
 
   beforeAll(async () => {
+    m.setStorageDriverForTests(new m.MemoryDriver()); // homework attachments: in memory, like the other upload suites
     await (await import("./catalog-setup")).ensureCatalog();
     admin = await login((await user("admin", "SCHOOL_ADMIN")).id);
     const t = await user("t1", "TEACHER");
@@ -81,7 +86,7 @@ describe.skipIf(!enabled)("Phase 4C homework, calendar and promotion (integratio
       const s = await m.prisma.student.create({
         data: {
           studentCode: `${tag}-STU-${i}`, admissionNo: `${tag}-ADM-${i}`, firstName: "Synthetic", fullName: `Synthetic Pupil ${i}`, fullNameNormalized: `synthetic pupil ${i}`,
-          dob: d(`${P - 13}-06-01`), gender: "OTHER", admissionDate: d(`${P}-04-01`), admittedSessionId: pastSession,
+          dob: d(FIXTURE_DOB), gender: "OTHER", admissionDate: d(`${P}-04-01`), admittedSessionId: pastSession,
         },
       });
       students.push(s.id);

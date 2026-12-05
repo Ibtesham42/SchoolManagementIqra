@@ -35,7 +35,8 @@ describe.skipIf(!enabled)("examinations, marks and results (integration)", () =>
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const consent = roleKey === "PARENT" || roleKey === "STUDENT" ? { privacyConsentAt: new Date(), privacyConsentVersion: "1" } : {}; // portal accounts need consent (6A)
+    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...consent, roles: { create: { roleId: role.id } } } });
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
   const exam = () => m.getExam(admin, examId);
@@ -243,8 +244,8 @@ ${tag}-STU-1,99,1
     expect(res.mode).toBe("published");
     const byCode = new Map(res.cards.map((c) => [c.snapshot.student.code, c]));
     const p1 = byCode.get(`${tag}-STU-1`)!.snapshot;
-    // Maths 88/100 + Art 45.5/50 = 133.5/150 = 89 % → A.
-    expect(p1.total).toMatchObject({ obtained: "133.5", max: 150, percent: "89.00", grade: "A", result: "PASS" });
+    // Maths 90/100 (theory 72 after the 4C-M4 import above + internal 18) + Art 45.5/50 = 135.5/150 = 90.33 % → A.
+    expect(p1.total).toMatchObject({ obtained: "135.5", max: 150, percent: "90.33", grade: "A", result: "PASS" });
     const p2 = byCode.get(`${tag}-STU-2`)!.snapshot;
     expect(p2.total).toMatchObject({ obtained: "37", max: 100, grade: "C", result: "PASS" });
     const p3 = byCode.get(`${tag}-STU-3`)!.snapshot;

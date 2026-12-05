@@ -1,6 +1,6 @@
 import { prisma, type Tx } from "@/lib/db";
 import { audit, type AuditActor } from "@/lib/audit";
-import { isTransactionBusy, isUniqueViolation } from "@/lib/db-errors";
+import { isTransactionBusy, isUniqueViolation, isUniqueViolationOf, type UniqueIndex } from "@/lib/db-errors";
 import { ConflictError, ForbiddenError, NotFoundError, ServiceBusyError, ValidationError } from "@/lib/errors";
 import { authorize, hasPermission, scopeFor, type AuthContext } from "@/lib/rbac/authorize";
 import { masterNameKeyOf } from "@/modules/hr/hr.rules";
@@ -22,8 +22,11 @@ const actorOf = (ctx: AuthContext): AuditActor => ({ userId: ctx.userId, label: 
 const iso = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 const day = (s: string | null) => (s ? new Date(`${s}T00:00:00.000Z`) : null);
 const stale = () => new ConflictError("This exam was changed by someone else. Reload the page and try again.");
+// The exam name is unique per session — a composite index, so the field check `isUniqueViolation` (single-column
+// constraint names only) never matched it and a duplicate name read "That subject is already in this exam".
+const EXAM_NAME_KEY: UniqueIndex = { index: "examination_academic_session_id_name_key_key", fields: ["academicSessionId", "nameKey"] };
 const busy = (e: unknown, name?: string): never => {
-  if (isUniqueViolation(e, "nameKey")) throw new ConflictError(`An exam named "${name ?? "that"}" already exists in this session.`);
+  if (isUniqueViolationOf(e, EXAM_NAME_KEY)) throw new ConflictError(`An exam named "${name ?? "that"}" already exists in this session.`);
   if (isUniqueViolation(e)) throw new ConflictError("That subject is already in this exam.");
   if (isTransactionBusy(e)) throw new ServiceBusyError();
   throw e;

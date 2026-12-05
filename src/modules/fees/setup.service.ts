@@ -1,6 +1,6 @@
 import { prisma, type Tx } from "@/lib/db";
 import { audit, type AuditActor } from "@/lib/audit";
-import { isTransactionBusy, isUniqueViolation } from "@/lib/db-errors";
+import { isTransactionBusy, isUniqueViolation, isUniqueViolationOf, type UniqueIndex } from "@/lib/db-errors";
 import { ConflictError, NotFoundError, ServiceBusyError, ValidationError } from "@/lib/errors";
 import { MONEY_MAX, moneyString, toMoney } from "@/lib/money";
 import type { AuthContext } from "@/lib/rbac/authorize";
@@ -46,9 +46,12 @@ const stale = (what: string) => new ConflictError(`This ${what} was changed by s
 const MAX_ROWS = 200;
 const SYSTEM_KINDS = new Set(["TRANSPORT", "LATE_FEE", "OPENING_BALANCE"]);
 
+// Installment names are unique per session (composite index): `isUniqueViolation(e, "nameKey")` only knows
+// single-column constraint names.
+const INSTALLMENT_NAME_KEY: UniqueIndex = { index: "fee_installment_academic_session_id_name_key_key", fields: ["academicSessionId", "nameKey"] };
 function mapErrors(e: unknown, what: string, input?: { code?: string; name?: string }): never {
   if (input?.code && isUniqueViolation(e, "code")) throw new ConflictError(`A ${what} with code ${input.code} already exists.`);
-  if (input?.name && isUniqueViolation(e, "nameKey")) throw new ConflictError(`A ${what} named "${input.name}" already exists.`);
+  if (input?.name && (isUniqueViolation(e, "nameKey") || isUniqueViolationOf(e, INSTALLMENT_NAME_KEY))) throw new ConflictError(`A ${what} named "${input.name}" already exists.`);
   if (isUniqueViolation(e)) throw new ConflictError(`That ${what} already exists or was changed meanwhile. Reload the page and try again.`);
   if (isTransactionBusy(e)) throw new ServiceBusyError();
   throw e;

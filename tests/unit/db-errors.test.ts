@@ -103,3 +103,29 @@ describe("isUniqueViolationOf — composite and partial indexes (Phase 2 section
     expect(isUniqueViolationOf(err, idx)).toBe(expected);
   });
 });
+
+/**
+ * Found on Test 2026-12-05: a per-session name (composite unique index) is NOT matched by the single-column
+ * `isUniqueViolation(e, "nameKey")`, so the exam service reported a duplicate exam name as "That subject is already in
+ * this exam". Composite indexes must be matched with `isUniqueViolationOf` — guarded for every composite `nameKey`
+ * index that a service maps to a "named … already exists" message.
+ */
+describe("composite name indexes need isUniqueViolationOf", () => {
+  const exam = adapterIndex("examination_academic_session_id_name_key_key", "examination");
+  const installment = adapterIndex("fee_installment_academic_session_id_name_key_key", "fee_installment");
+  it("the single-column check never matches them (so a service must not rely on it)", () => {
+    expect(isUniqueViolation(exam, "nameKey")).toBe(false);
+    expect(isUniqueViolation(installment, "nameKey")).toBe(false);
+  });
+  it("isUniqueViolationOf matches the exact index", () => {
+    expect(isUniqueViolationOf(exam, { index: "examination_academic_session_id_name_key_key", fields: ["academicSessionId", "nameKey"] })).toBe(true);
+    expect(isUniqueViolationOf(installment, { index: "fee_installment_academic_session_id_name_key_key", fields: ["academicSessionId", "nameKey"] })).toBe(true);
+  });
+  it("the exam and fee-setup services use it for their per-session names", async () => {
+    const { readFileSync } = await import("node:fs");
+    const exams = readFileSync("src/modules/academic/examinations.service.ts", "utf8");
+    expect(exams).toContain('index: "examination_academic_session_id_name_key_key"');
+    expect(exams).not.toContain('isUniqueViolation(e, "nameKey")');
+    expect(readFileSync("src/modules/fees/setup.service.ts", "utf8")).toContain('index: "fee_installment_academic_session_id_name_key_key"');
+  });
+});
