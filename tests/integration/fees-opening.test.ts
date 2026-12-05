@@ -49,7 +49,8 @@ describe.skipIf(!enabled)("fee previous dues (integration)", () => {
     principal = await login((await user("pri", "PRINCIPAL")).id);
     teacher = await login((await user("tch", "CLASS_TEACHER")).id);
     formatsBefore = await m.getFeeNumberFormats(accountant);
-    await m.updateFeeNumberFormats(accountant, { feeReceipt: `R${tag}/{SEQ:5}`, feeInvoice: `I${tag}/{SEQ:5}` });
+    // Once any invoice or receipt has a number only settings.manage may change the formats (FC12): a School Admin sets them.
+    await m.updateFeeNumberFormats(await login((await user("fmt", "SCHOOL_ADMIN")).id), { feeReceipt: `R${tag}/{SEQ:5}`, feeInvoice: `I${tag}/{SEQ:5}` });
     today = m.todayInTimeZone();
     const start = new Date(d(today).getTime() - 90 * 86_400_000);
     const end = new Date(d(today).getTime() + 200 * 86_400_000);
@@ -107,7 +108,9 @@ describe.skipIf(!enabled)("fee previous dues (integration)", () => {
   }, 180_000);
 
   const ref = () => ({ academicSessionId: sessionId, classId });
-  const csvFile = (rows: string[][]) => ({ bytes: new TextEncoder().encode(rows.map((r) => r.join(",")).join("\n")), fileName: "dues.csv" });
+  // Cells are quoted like a real CSV export: "Rs. 1,250.50" holds a comma and, unquoted, would be two cells (KI-112).
+  const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const csvFile = (rows: string[][]) => ({ bytes: new TextEncoder().encode(rows.map((r) => r.map(cell).join(",")).join("\n")), fileName: "dues.csv" });
   const header = ["Student ID", "Name", "Class", "Section", "Previous dues (Rs.)"];
   // 25 days back: inside the fixture session (it starts 90 days back) and within the 30-day bound (review L1).
   const earlier = () => new Date(Date.parse(`${today}T00:00:00Z`) - 25 * 86_400_000).toISOString().slice(0, 10);

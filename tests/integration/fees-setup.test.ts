@@ -75,19 +75,26 @@ describe.skipIf(!enabled)("fee setup (integration)", () => {
     await expect(m.listFeeCategories(parent)).rejects.toBeInstanceOf(m.ForbiddenError);
   });
 
-  it("number formats (FC12): Accountant sets them, others are refused; audit holds only the formats", async () => {
+  it("number formats (FC12): Accountant sets them until numbers exist, then only the School Admin; others refused; audit holds only the formats", async () => {
     for (const ctx of [teacher, parent]) {
       await expect(m.getFeeNumberFormats(ctx)).rejects.toBeInstanceOf(m.ForbiddenError);
       await expect(m.updateFeeNumberFormats(ctx, { feeReceipt: "R/{SEQ:5}", feeInvoice: "I/{SEQ:5}" })).rejects.toBeInstanceOf(m.ForbiddenError);
     }
-    await expect(m.updateFeeNumberFormats(accountant, { feeReceipt: "R/{SESSION}/{SEQ}", feeInvoice: "I/{SEQ}" })).rejects.toBeInstanceOf(m.ValidationError);
+    // FC12: the Accountant may set the formats only until the first invoice or receipt is numbered; after that only
+    // settings.manage (School Admin). The shared Test branch may already hold numbered documents, so check both states.
+    const numbered = (await m.prisma.feeInvoice.count({ take: 1 })) + (await m.prisma.feePayment.count({ take: 1 })) > 0;
+    const setter = numbered ? await login((await user("sa", "SCHOOL_ADMIN")).id) : accountant;
+    if (numbered) {
+      await expect(m.updateFeeNumberFormats(accountant, { feeReceipt: `R${tag}/{SEQ:5}`, feeInvoice: `I${tag}/{SEQ:5}` })).rejects.toThrow(/only the school administrator/);
+    }
+    await expect(m.updateFeeNumberFormats(setter, { feeReceipt: "R/{SESSION}/{SEQ}", feeInvoice: "I/{SEQ}" })).rejects.toBeInstanceOf(m.ValidationError);
     const before = await m.getFeeNumberFormats(accountant);
-    await m.updateFeeNumberFormats(accountant, { feeReceipt: `R${tag}/{YYYY}/{SEQ:5}`, feeInvoice: `I${tag}/{SEQ:5}` });
+    await m.updateFeeNumberFormats(setter, { feeReceipt: `R${tag}/{YYYY}/{SEQ:5}`, feeInvoice: `I${tag}/{SEQ:5}` });
     expect(await m.getFeeNumberFormats(accountant)).toMatchObject({ feeReceipt: `R${tag}/{YYYY}/{SEQ:5}`, feeInvoice: `I${tag}/{SEQ:5}` });
-    const row = await m.prisma.auditLog.findFirst({ where: { actorId: accountant.userId, action: "settings.fee_number_formats_update" }, select: { after: true } });
+    const row = await m.prisma.auditLog.findFirst({ where: { actorId: setter.userId, action: "settings.fee_number_formats_update" }, select: { after: true } });
     expect(Object.keys((row?.after ?? {}) as object).sort()).toEqual(["feeInvoice", "feeReceipt"]);
     // Put the shared Test settings back as they were.
-    if (before.feeReceipt && before.feeInvoice) await m.updateFeeNumberFormats(accountant, { feeReceipt: before.feeReceipt, feeInvoice: before.feeInvoice });
+    if (before.feeReceipt && before.feeInvoice) await m.updateFeeNumberFormats(setter, { feeReceipt: before.feeReceipt, feeInvoice: before.feeInvoice });
     else {
       const s = await m.prisma.schoolSetting.findUniqueOrThrow({ where: { id: "default" }, select: { idFormats: true } });
       const f = { ...((s.idFormats ?? {}) as Record<string, unknown>) };

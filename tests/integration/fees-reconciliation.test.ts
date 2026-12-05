@@ -49,7 +49,8 @@ describe.skipIf(!enabled)("fee reconciliation (integration)", () => {
     principal = await login((await user("pri", "PRINCIPAL")).id);
     teacher = await login((await user("tch", "CLASS_TEACHER")).id);
     formatsBefore = await m.getFeeNumberFormats(accountant);
-    await m.updateFeeNumberFormats(accountant, { feeReceipt: `R${tag}/{SEQ:5}`, feeInvoice: `I${tag}/{SEQ:5}` });
+    // Once any invoice or receipt has a number only settings.manage may change the formats (FC12): a School Admin sets them.
+    await m.updateFeeNumberFormats(await login((await user("fmt", "SCHOOL_ADMIN")).id), { feeReceipt: `R${tag}/{SEQ:5}`, feeInvoice: `I${tag}/{SEQ:5}` });
     today = m.todayInTimeZone();
     const start = new Date(d(today).getTime() - 90 * 86_400_000);
     const end = new Date(d(today).getTime() + 200 * 86_400_000);

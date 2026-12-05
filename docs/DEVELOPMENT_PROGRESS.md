@@ -10,6 +10,12 @@
 
 ## Log
 
+### 2026-12-05 — Phase 5 integration green; every integration suite passes on Test
+- **Phase 5 on Test:** fees-setup 5/5, fees-concessions 3/3, fees-invoices 4/4, fees-collection 7/7, fees-receipts 10/10, fees-reports 5/5, fees-reconciliation 4/4, fees-opening 5/5 (43 / 43).
+- **All phases (one file at a time):** Phase 1 30, Phase 2 55, Phase 3 83, Phase 4 37, Phase 5 43, Phase 6 71 — **52 files, 319 / 319**. KI-110 resolved. A single full-folder run was not attempted (memory).
+- **Fixture fixes:** fee number formats are set by a School Admin in six suites — once any invoice / receipt is numbered only `settings.manage` may change them (FC12; the app was right); the FC12 test now checks both states; fees-opening quotes CSV cells like a real export.
+- **KI-112 (owner decision):** an unquoted `Rs. 1,250.50` in a hand-made CSV is read as Rs. 1.00 with the extra cell ignored; recommendation: reject rows with more cells than the header.
+
 ### 2026-12-05 — Phase 4 integration green on Test; duplicate exam / installment names reported correctly (app fix)
 - **App defect found on Test:** a duplicate exam name in a session was reported as "That subject is already in this exam." The exam name is unique per session (composite index `examination_academic_session_id_name_key_key`), and `isUniqueViolation(e, "nameKey")` only matches single-column constraint names (`<table>_<column>_key`), so the specific message never fired. Same for fee installments (`fee_installment_academic_session_id_name_key_key` → the generic "already exists or was changed meanwhile"). **Fix:** both services match the composite index with `isUniqueViolationOf`; `tests/unit/db-errors.test.ts` +3 (the single-column check never matches these, the exact index does, both services use it). Every other field-specific check was verified against the schema: single-column uniques only.
 - **Phase 4 on Test:** academic-subjects 5/5, academic-class-subjects 4/4, academic-allocations 5/5, student-subject-choices 4/4, academic-timetable 5/5, student-attendance 6/6, academic-exams 5/5, academic-phase4c 3/3 (37 / 37).

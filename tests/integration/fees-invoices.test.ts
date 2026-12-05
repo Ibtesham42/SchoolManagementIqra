@@ -42,7 +42,8 @@ describe.skipIf(!enabled)("fee invoices (integration)", () => {
     accountant = await login((await user("acc", "ACCOUNTANT")).id);
     principal = await login((await user("prin", "PRINCIPAL")).id);
     formatsBefore = await m.getFeeNumberFormats(accountant);
-    await m.updateFeeNumberFormats(accountant, { feeReceipt: `R${tag}/{SEQ:5}`, feeInvoice: `I${tag}/{SEQ:5}` });
+    // Once any invoice or receipt has a number only settings.manage may change the formats (FC12): a School Admin sets them.
+    await m.updateFeeNumberFormats(await login((await user("fmt", "SCHOOL_ADMIN")).id), { feeReceipt: `R${tag}/{SEQ:5}`, feeInvoice: `I${tag}/{SEQ:5}` });
     sessionId = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } })).id;
     closedPrior = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y - 1}`, startDate: d(`${Y - 1}-04-01`), endDate: d(`${Y}-03-31`), status: "CLOSED" } })).id;
     classId = (await m.prisma.schoolClass.create({ data: { code: `${tag}C5`, name: `${run} five`, nameKey: `${run} five`, numericLevel: 5 } })).id;
