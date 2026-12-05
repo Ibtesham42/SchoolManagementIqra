@@ -1,3 +1,4 @@
+import { jsonEqual } from "@/lib/json-equal";
 import { studentAttendanceCountOnTx } from "@/modules/students/students.tx";
 import Decimal from "decimal.js";
 import { prisma, type Tx } from "@/lib/db";
@@ -211,7 +212,7 @@ export async function updateLeaveType(
         appliesTo: current.appliesTo,
       };
       const after = typeAudit(input);
-      if (JSON.stringify(before) === JSON.stringify(after)) return;
+      if (jsonEqual(before, after)) return;
       const r = await tx.leaveType.updateMany({
         where: { id: input.id, version: input.version },
         data: { ...typeData(input), version: { increment: 1 } },

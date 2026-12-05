@@ -53,7 +53,7 @@ describe.skipIf(!enabled)("HR dashboard and export (integration)", () => {
         lastName: `Dash ${run} ${i}`,
         dob: "1982-02-02",
         gender: "MALE",
-        personalPhone: `94567${String(10000 + i).slice(1)}`,
+        personalPhone: `94567${String(100000 + i).slice(1)}`,
         workPhone: null,
         personalEmail: `personal${i}@example.invalid`,
         workEmail: null,

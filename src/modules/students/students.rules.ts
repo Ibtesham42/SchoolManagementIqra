@@ -1,3 +1,4 @@
+import { jsonEqual } from "@/lib/json-equal";
 import { ConflictError, ForbiddenError, ValidationError } from "@/lib/errors";
 import { formatSequence, sequenceKey, validateFormat, type FormatTokens } from "@/lib/sequence";
 
@@ -181,7 +182,7 @@ export function assertFieldsEditable(changed: readonly string[], allowed: readon
 
 /** Names of the fields whose value differs (JSON comparison, so addresses compare by content). */
 export function changedKeys(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
-  return Object.keys(after).filter((k) => after[k] !== undefined && JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null));
+  return Object.keys(after).filter((k) => after[k] !== undefined && !jsonEqual(before[k] ?? null, after[k] ?? null));
 }
 
 export function pick<T extends Record<string, unknown>>(obj: T, keys: readonly string[]): Partial<T> {

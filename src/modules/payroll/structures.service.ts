@@ -1,3 +1,4 @@
+import { jsonEqual } from "@/lib/json-equal";
 import Decimal from "decimal.js";
 import { prisma, type Tx } from "@/lib/db";
 import { audit, type AuditActor } from "@/lib/audit";
@@ -202,8 +203,8 @@ export async function updateStructure(ctx: AuthContext, input: UpdateStructureIn
       const items = await checkedItems(tx, input.items);
       const before = cur.items.map((i) => ({ code: i.component.code, value: i.value.toFixed(2) }));
       const after = items.map((i) => ({ code: i.code, value: new Decimal(i.value).toFixed(2) }));
-      if (cur.name === input.name && JSON.stringify(before) === JSON.stringify(after)) return;
-      if (JSON.stringify(before) !== JSON.stringify(after)) {
+      if (cur.name === input.name && jsonEqual(before, after)) return;
+      if (!jsonEqual(before, after)) {
         const inUse = await tx.employeeSalary.count({ where: { structureId: input.id, status: { in: ["PROPOSED", "APPROVED"] } } });
         if (inUse > 0) {
           throw new ConflictError(`${inUse} approved or pending salar${inUse === 1 ? "y uses" : "ies use"} this structure, so its components are fixed. Copy it as a new structure, edit the copy, and propose new salaries.`);

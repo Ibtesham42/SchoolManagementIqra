@@ -52,7 +52,7 @@ describe.skipIf(!enabled)("HR employment lifecycle (integration)", () => {
       lastName: `Life ${run} ${i}`,
       dob: "1980-03-03",
       gender: "FEMALE",
-      personalPhone: `93456${String(10000 + i).slice(1)}`,
+      personalPhone: `93456${String(100000 + i).slice(1)}`,
       workPhone: null,
       personalEmail: null,
       workEmail: null,

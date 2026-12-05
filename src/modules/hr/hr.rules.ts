@@ -1,3 +1,4 @@
+import { jsonEqual } from "@/lib/json-equal";
 import { ConflictError, ValidationError } from "@/lib/errors";
 import { formatSequence, sequenceKey, validateFormat, type FormatTokens } from "@/lib/sequence";
 
@@ -133,7 +134,7 @@ export function changedFields<T extends Record<string, unknown>>(before: T, afte
   const b: Partial<T> = {};
   const a: Partial<T> = {};
   for (const k of Object.keys(after) as (keyof T)[]) {
-    if (JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null)) {
+    if (!jsonEqual(before[k] ?? null, after[k] ?? null)) {
       b[k] = before[k];
       a[k] = after[k];
     }

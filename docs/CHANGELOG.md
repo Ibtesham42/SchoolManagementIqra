@@ -7,6 +7,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Security
 - Two vulnerable libraries inside the database tooling (Prisma) are forced to patched versions; a moderate issue in a library used by Excel import / export is assessed as not reachable and tracked (KI-111).
 
+### Fixed
+- Saving a teacher profile, a staff or student record, settings, a leave type or a salary structure no longer records unchanged fields as changed in the audit log (and a save that changes nothing is no longer counted as an edit).
+
 ### Fixed (tests)
 - The PDF text reader used by the tests sometimes read a page as empty (KI-109), which made the receipt PDF test and CI fail at random. It now reads PDFs by their structure. No change to the application.
 

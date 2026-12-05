@@ -1,3 +1,4 @@
+import { jsonEqual } from "@/lib/json-equal";
 import { lockPayroll } from "@/modules/payroll/payroll.tx";
 import { openSessionAttendanceDatesTx } from "@/modules/students/students.tx";
 import { deactivateIneligibleStudentAccountsTx } from "@/modules/students/student-accounts.tx";
@@ -324,7 +325,7 @@ export async function updateStaffWeeklyOff(ctx: AuthContext, value: WeeklyOff) {
         "Save the school profile before setting the weekly off.",
       );
     const before = readWeeklyOff(current.weeklyOff);
-    if (JSON.stringify(before) === JSON.stringify(normalized)) return;
+    if (jsonEqual(before, normalized)) return;
     await tx.schoolSetting.update({
       where: { id: SETTINGS_ID },
       data: { weeklyOff: normalized },
@@ -364,7 +365,7 @@ export async function updateStudentWeeklyOff(ctx: AuthContext, value: WeeklyOff)
     const current = locked.length ? await tx.schoolSetting.findUnique({ where: { id: SETTINGS_ID }, select: { studentWeeklyOff: true } }) : null;
     if (!current) throw new ConflictError("Save the school profile before setting the weekly off.");
     const before = readWeeklyOff(current.studentWeeklyOff);
-    if (JSON.stringify(before) === JSON.stringify(normalized)) return;
+    if (jsonEqual(before, normalized)) return;
     // Review 4A L1: a day that becomes a weekly off must not already have student attendance in an open session —
     // otherwise past percentages would change silently.
     const clash = (await openSessionAttendanceDatesTx(tx)).find((d) => isWeeklyOff(d, normalized) && !isWeeklyOff(d, before));

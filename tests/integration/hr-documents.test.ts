@@ -94,7 +94,7 @@ describe.skipIf(!enabled)("HR staff documents (integration)", () => {
         lastName: `Docs ${run} ${i}`,
         dob: "1984-04-04",
         gender: "OTHER",
-        personalPhone: `95678${String(10000 + i).slice(1)}`,
+        personalPhone: `95678${String(100000 + i).slice(1)}`,
         workPhone: null,
         personalEmail: null,
         workEmail: null,

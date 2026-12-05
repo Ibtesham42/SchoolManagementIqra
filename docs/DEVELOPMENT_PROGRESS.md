@@ -10,6 +10,12 @@
 
 ## Log
 
+### 2026-12-05 — Phase 3A integration green; change detection fixed for jsonb values (app fix)
+- **App defect found on Test:** change detection compared `JSON.stringify` output, but Postgres `jsonb` returns object keys shortest-first, so a value read back from a jsonb column (teacher qualifications, addresses, emergency contacts, ID formats) looked changed on every save: the `teacher_profile.update` audit listed `qualifications` although only `specializations` changed, and a save that changed nothing still bumped the version and wrote an audit row. No data lost or exposed. **Fix:** `src/lib/json-equal.ts` (`jsonEqual` / `canonicalJson`, key-order-insensitive, `JSON.stringify` semantics otherwise) used in all 9 comparisons (admissions.rules, hr.rules, leave-setup, teacher-profiles, payroll structures ×2, settings ×2, students.rules). `tests/unit/json-equal.test.ts` (4, incl. the jsonb case and a source scan that forbids the old pattern).
+- **Phase 3A on Test:** hr-core 9/9, hr-accounts 9/9, hr-lifecycle 9/9, hr-documents 4/4, hr-dashboard 2/2.
+- **Fixture fixes:** 9-digit employee phones `` `93456${String(10000 + i).slice(1)}` `` (DB `employee_phone_check` refused them) → 10 digits in 5 suites; hr-core: the code assertion follows the format configured in Settings (Test is a copy of development) via `planEmployeeCode` / `renderEmployeeCode`; the department names go through the action's Zod schema (NFC) like the app, with the decomposed spelling as the duplicate; Teacher / Accountant hold `employee.read` at SELF since 3A-M3b, so another record and the directory are NotFound (registration stays 403).
+- Gates: lint ✓, typecheck ✓, check:deps ✓, unit 117 files / 3,080 ✓.
+
 ### 2026-12-05 — Phase 1 and Phase 2 integration suites pass on Test
 - **Phase 1:** phase1 10/10, identity-admin 10/10, seed 5/5, security-fixes-2b 5/5 (30 / 30).
 - **Phase 2:** settings-files 8/8, documents 6/6, academic 10/10, files-purge 2/2, admissions 5/5, admission-approval 7/7, admission-documents 5/5, student-records 7/7, roll-numbers 5/5 (55 / 55).

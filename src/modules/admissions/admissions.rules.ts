@@ -1,3 +1,4 @@
+import { jsonEqual } from "@/lib/json-equal";
 import { ConflictError, ForbiddenError, ValidationError } from "@/lib/errors";
 
 /**
@@ -142,7 +143,7 @@ export function findDuplicates(applicant: { id?: string; fullNameNormalized: str
  * personal values (names, phones, addresses) — the application row itself holds the current values.
  */
 export function changedFieldNames(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
-  return Object.keys(after).filter((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null));
+  return Object.keys(after).filter((k) => !jsonEqual(before[k] ?? null, after[k] ?? null));
 }
 
 // ───────────────────────────── Separation of duties (S-14) ─────────────────────────────

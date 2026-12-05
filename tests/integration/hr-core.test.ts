@@ -18,6 +18,9 @@ const load = async () => ({
   ...(await import("@/lib/errors")),
   ...(await import("@/modules/hr/master-data.service")),
   ...(await import("@/modules/hr/employees.service")),
+  ...(await import("@/modules/hr/hr.rules")),
+  ...(await import("@/modules/hr/hr.schemas")),
+  ...(await import("@/modules/settings/settings.service")),
 });
 const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof load>>);
 
@@ -28,6 +31,8 @@ describe.skipIf(!enabled)("HR core (integration)", () => {
   let hr: Ctx, schoolAdmin: Ctx, librarian: Ctx, principal: Ctx, accountant: Ctx, teacher: Ctx;
   let deptId: string, inactiveDeptId: string, teachingDesigId: string, officeDesigId: string;
   const employeeIds: string[] = [];
+  /** The sequence part of an employee code: its trailing digits, whatever the configured format. */
+  const seqOf = (code: string) => Number(/(\d+)$/.exec(code)?.[1] ?? Number.NaN);
   const startedAt = new Date();
 
   async function ctxFor(userId: string): Promise<Ctx> {
@@ -91,7 +96,11 @@ describe.skipIf(!enabled)("HR core (integration)", () => {
 
   it("registration: permanent code from the joining year, staff type from the designation, JOINED event, audit without personal data", async () => {
     const r = await register({ personalEmail: "synthetic@example.invalid", address: { line1: "1 Demo Road", line2: null, city: "Demo City", district: null, state: "Demo State", pinCode: "793001", country: "India" } });
-    expect(r.employeeCode).toMatch(/^EMP-2026-\d{4,}$/);
+    // The code follows the format configured in Settings (Test is a copy of development, whose format can differ
+    // from the default), with the joining year as {YYYY}.
+    const settings = await m.readEmployeeSettings(m.prisma);
+    const plan = m.planEmployeeCode({ configuredFormat: settings.employeeCodeFormat, joiningDate: new Date("2026-06-01T00:00:00.000Z"), schoolCode: settings.shortCode });
+    expect(r.employeeCode).toBe(m.renderEmployeeCode(plan, seqOf(r.employeeCode)));
     const row = await m.prisma.employee.findUniqueOrThrow({ where: { id: r.id } });
     expect(row).toMatchObject({ staffType: "TEACHING", employmentStatus: "ACTIVE", fullName: `Synthetic Staff ${run}`, version: 1 });
     const events = await m.prisma.employeeServiceEvent.findMany({ where: { employeeId: r.id } });
@@ -104,8 +113,8 @@ describe.skipIf(!enabled)("HR core (integration)", () => {
   });
 
   it("20 parallel registrations get 20 distinct, gap-free codes", async () => {
-    const results = await Promise.all(Array.from({ length: 20 }, (_, i) => register({ personalPhone: `98765${String(10000 + i).slice(1)}`, designationId: officeDesigId })));
-    const seqs = results.map((r) => Number(r.employeeCode.split("-")[2])).sort((a, b) => a - b);
+    const results = await Promise.all(Array.from({ length: 20 }, (_, i) => register({ personalPhone: `98765${String(100000 + i).slice(1)}`, designationId: officeDesigId })));
+    const seqs = results.map((r) => seqOf(r.employeeCode)).sort((a, b) => a - b);
     expect(new Set(seqs).size).toBe(20);
     expect(seqs[19] - seqs[0]).toBe(19);
     for (const r of results) expect(await m.prisma.employee.findUniqueOrThrow({ where: { id: r.id }, select: { staffType: true } })).toEqual({ staffType: "NON_TEACHING" });
@@ -133,8 +142,10 @@ describe.skipIf(!enabled)("HR core (integration)", () => {
     const full = await m.getEmployee(principal, r.id);
     expect(full).toMatchObject({ tier: "personal", personalEmail: "tier@example.invalid" });
     for (const ctx of [accountant, teacher]) {
-      await expect(m.getEmployee(ctx, r.id)).rejects.toBeInstanceOf(m.ForbiddenError);
-      await expect(m.listEmployees(ctx, { page: 1, pageSize: 25 })).rejects.toBeInstanceOf(m.ForbiddenError);
+      // Phase 3A-M3b: both hold employee.read at SELF ("My profile"), so someone else's record is NotFound — the same
+      // answer as a missing id; the directory is NotFound too (hr.policy employeeReadAccess); registration stays 403.
+      await expect(m.getEmployee(ctx, r.id)).rejects.toBeInstanceOf(m.NotFoundError);
+      await expect(m.listEmployees(ctx, { page: 1, pageSize: 25 })).rejects.toBeInstanceOf(m.NotFoundError);
       await expect(m.registerEmployee(ctx, base() as Parameters<typeof m.registerEmployee>[1])).rejects.toBeInstanceOf(m.ForbiddenError);
       await expect(m.createDepartment(ctx, { code: `${tag}-X`, name: `${run} X` })).rejects.toBeInstanceOf(m.ForbiddenError);
     }
@@ -166,8 +177,11 @@ describe.skipIf(!enabled)("HR core (integration)", () => {
   });
 
   it("master data: Unicode names unique by key (composed = decomposed), codes and staff type fixed once used, deactivate", async () => {
-    await m.createDepartment(hr, { code: `${tag}-HIN`, name: `${run} क़ानून` });
-    await expect(m.createDepartment(hr, { code: `${tag}-HIN2`, name: `${run} क़ानून` })).rejects.toThrow(/already exists/);
+    // Input reaches the service through the action's Zod schema (NFC, trimmed), as in the app. The same name typed
+    // composed (U+0958) and decomposed (U+0915 U+093C) is one name.
+    const newDept = (code: string, name: string) => m.createDepartment(hr, m.createDepartmentSchema.parse({ code, name }));
+    await newDept(`${tag}-HIN`, `${run} क़ानून`);
+    await expect(newDept(`${tag}-HIN2`, `${run} क़ानून`)).rejects.toThrow(/already exists/);
     await expect(m.createDepartment(hr, { code: `${tag}-SCI`, name: `${run} Other` })).rejects.toThrow(/code/);
     const desig = (await m.listDesignations(hr, { includeInactive: true })).find((d) => d.id === teachingDesigId)!;
     await expect(m.updateDesignation(hr, { id: teachingDesigId, version: desig.version, code: desig.code, name: desig.name, staffType: "NON_TEACHING" })).rejects.toThrow(/staff type/);

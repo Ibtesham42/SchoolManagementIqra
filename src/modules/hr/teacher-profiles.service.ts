@@ -1,3 +1,4 @@
+import { jsonEqual } from "@/lib/json-equal";
 import { prisma, type Tx } from "@/lib/db";
 import { audit, type AuditActor } from "@/lib/audit";
 import { isTransactionBusy } from "@/lib/db-errors";
@@ -60,7 +61,7 @@ export async function saveTeacherProfile(ctx: AuthContext, input: TeacherProfile
         return;
       }
       if (input.version !== current.version) throw new ConflictError("This teacher profile was changed by someone else. Reload the page and try again.");
-      const changed = (Object.keys(data) as (keyof typeof data)[]).filter((k) => JSON.stringify(current[k] ?? null) !== JSON.stringify(data[k] ?? null));
+      const changed = (Object.keys(data) as (keyof typeof data)[]).filter((k) => !jsonEqual(current[k] ?? null, data[k] ?? null));
       if (changed.length === 0) return;
       const r = await tx.teacherProfile.updateMany({ where: { employeeId: input.employeeId, version: current.version }, data: { ...data, version: { increment: 1 } } });
       if (r.count !== 1) throw new ConflictError("This teacher profile was changed by someone else. Reload the page and try again.");
