@@ -10,6 +10,12 @@
 
 ## Log
 
+### 2026-12-05 — KI-112: import rows wider than the header are refused (owner-approved)
+- `src/lib/import/tabular.ts` `assertNoExtraCells` runs in both parsers (CSV, XLSX with the sheet's row numbers): a data row with a value beyond the header's last column is a row problem; the message names up to five rows (row, column letter, the extra value), the details list up to 20, and the import is blocked ("Nothing was imported") with the fix (keep an amount with a comma in one cell: save from Excel or quote it). Empty trailing cells are fine. Covers every import (previous dues, marks — both read through `readTable`).
+- Tests: `tests/unit/import-extra-cells.test.ts` (7: the `Rs. 1,250.50` case, quoted value accepted, blank trailing cells, many rows, XLSX row numbers, header width, both services use `readTable`); integration `fees-opening` +1 (refused at preview on Test, nothing written) and its late-fee test now reads the invoice it paid (it picked an arbitrary one of two OPENING_BALANCE rows — passed earlier by row order).
+- Security note: validation only, stricter; no new input path, no data echoed beyond 20 characters of the uploader's own cell back to the uploader.
+- Gates: lint ✓, typecheck ✓, check:deps ✓, unit 118 files / 3,090 ✓; integration fees-opening 6/6 (twice), academic-exams (marks import) 5/5.
+
 ### 2026-12-05 — Phase 5 integration green; every integration suite passes on Test
 - **Phase 5 on Test:** fees-setup 5/5, fees-concessions 3/3, fees-invoices 4/4, fees-collection 7/7, fees-receipts 10/10, fees-reports 5/5, fees-reconciliation 4/4, fees-opening 5/5 (43 / 43).
 - **All phases (one file at a time):** Phase 1 30, Phase 2 55, Phase 3 83, Phase 4 37, Phase 5 43, Phase 6 71 — **52 files, 319 / 319**. KI-110 resolved. A single full-folder run was not attempted (memory).

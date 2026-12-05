@@ -171,11 +171,43 @@ function cap(rows: Table): Table {
 
 const nonEmpty = (rows: Table) => rows.filter((r) => r.some((c) => c !== ""));
 
+/** Spreadsheet column name for a 1-based column number (A … Z, AA … AD within the 30-column cap). */
+const columnName = (n: number) => (n <= 26 ? String.fromCharCode(64 + n) : `${String.fromCharCode(64 + Math.floor((n - 1) / 26))}${String.fromCharCode(65 + ((n - 1) % 26))}`);
+
+/**
+ * KI-112 (owner decision 2026-12-05): every import treats the first row as the header, so a data row with a value
+ * beyond the header's last column is refused — row by row, and the whole import is blocked. The usual cause is a
+ * hand-made CSV with an unquoted thousands separator: `Rs. 1,250.50` becomes the two cells `Rs. 1` and `250.50`, and
+ * the extra cell used to be ignored, importing Rs. 1.00. Empty trailing cells are fine. `rowNumbers[i]` is the row
+ * number the person sees for `rows[i]` (the spreadsheet row for XLSX); without it, the position in the file.
+ */
+export function assertNoExtraCells(rows: Table, rowNumbers?: readonly number[]): void {
+  if (rows.length < 2) return;
+  let width = 0;
+  rows[0].forEach((c, i) => {
+    if (c !== "") width = i + 1;
+  });
+  const problems: { row: number; column: string; value: string }[] = [];
+  for (let i = 1; i < rows.length; i++) {
+    const extra = rows[i].findIndex((c, j) => j >= width && c !== "");
+    if (extra >= 0) problems.push({ row: rowNumbers?.[i] ?? i + 1, column: columnName(extra + 1), value: rows[i][extra].slice(0, 20) });
+  }
+  if (problems.length === 0) return;
+  const shown = problems.slice(0, 5).map((p) => `row ${p.row} (extra value "${p.value}" in column ${p.column})`);
+  throw new ValidationError(
+    `${problems.length === 1 ? "A row has" : `${problems.length} rows have`} more columns than the header row: ${shown.join("; ")}${problems.length > 5 ? "; …" : ""}. ` +
+      "Nothing was imported. If an amount contains a comma (like 1,250.50), keep it in one cell: save the file from Excel, or put the amount in double quotes.",
+    problems.slice(0, 20).map((p) => ({ path: `row.${p.row}`, message: `Row ${p.row} has more columns than the header row (column ${p.column}).` })),
+  );
+}
+
 export function parseCsvTable(text: string): Table {
   const body = text.replace(/^﻿/, "");
   const res = Papa.parse<string[]>(body, { skipEmptyLines: "greedy", preview: TABLE_LIMITS.maxRows + 1, dynamicTyping: false });
   if (res.errors.some((e) => e.type === "Quotes")) throw unreadable("A quoted cell in the CSV isn't closed.");
-  return cap(nonEmpty(res.data.map((r) => r.map((c) => String(c)))));
+  const table = cap(nonEmpty(res.data.map((r) => r.map((c) => String(c)))));
+  assertNoExtraCells(table);
+  return table;
 }
 
 /** The text a person sees in a cell; formulas → their cached result (never evaluated), dates → YYYY-MM-DD. */
@@ -207,13 +239,16 @@ export async function parseXlsxTable(bytes: Uint8Array): Promise<Table> {
   if (ws.actualRowCount > TABLE_LIMITS.maxRows || ws.actualColumnCount > TABLE_LIMITS.maxCols) {
     throw new ValidationError(`The sheet is too large (at most ${TABLE_LIMITS.maxRows} rows and ${TABLE_LIMITS.maxCols} columns).`, [{ path: "file", message: "Too large." }]);
   }
-  const rows: Table = [];
+  const read: { rowNo: number; cells: string[] }[] = [];
   ws.eachRow({ includeEmpty: false }, (row) => {
     const cells: string[] = [];
     for (let c = 1; c <= Math.min(row.cellCount, TABLE_LIMITS.maxCols); c++) cells.push(cellText(row.getCell(c).value));
-    rows.push(cells);
+    read.push({ rowNo: row.number, cells });
   });
-  return cap(nonEmpty(rows));
+  const kept = read.filter((r) => r.cells.some((c) => c.trim() !== ""));
+  const table = cap(kept.map((r) => r.cells));
+  assertNoExtraCells(table, kept.map((r) => r.rowNo)); // KI-112, with the sheet's own row numbers
+  return table;
 }
 
 /** Format detection → parse. Size is checked first. */

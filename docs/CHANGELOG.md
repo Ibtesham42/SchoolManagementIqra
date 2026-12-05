@@ -8,6 +8,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Two vulnerable libraries inside the database tooling (Prisma) are forced to patched versions; a moderate issue in a library used by Excel import / export is assessed as not reachable and tracked (KI-111).
 
 ### Fixed
+- Excel / CSV imports (previous dues, marks) now refuse a row that has more columns than the header row and say which rows — previously an amount like 1,250.50 typed without quotes in a hand-made CSV was read as 1.00.
 - Creating a second exam with the same name in a session now says so ("An exam named … already exists in this session") instead of "That subject is already in this exam"; a duplicate fee installment name is reported by name too.
 - Saving a teacher profile, a staff or student record, settings, a leave type or a salary structure no longer records unchanged fields as changed in the audit log (and a save that changes nothing is no longer counted as an edit).
 

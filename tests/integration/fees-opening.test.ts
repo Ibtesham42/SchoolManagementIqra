@@ -138,6 +138,13 @@ describe.skipIf(!enabled)("fee previous dues (integration)", () => {
     expect(JSON.stringify(audit.after)).not.toMatch(/STU-1|Synthetic Payer/);
   });
 
+  it("KI-112: a hand-made CSV with an unquoted 'Rs. 1,250.50' is refused row by row; nothing is previewed or written", async () => {
+    const before = await m.prisma.feeInvoice.count({ where: { academicSessionId: sessionId } });
+    const raw = { bytes: new TextEncoder().encode(`${header.join(",")}\n${tag}-STU-2,Synthetic Payer,,,Rs. 1,250.50\n`), fileName: "dues.csv" };
+    await expect(m.previewOpeningImport(accountant, ref(), raw)).rejects.toThrow(/row 2 \(extra value "250\.50" in column F\).*Nothing was imported/);
+    expect(await m.prisma.feeInvoice.count({ where: { academicSessionId: sessionId } })).toBe(before);
+  });
+
   it("re-running is idempotent: the student is shown as already added and skipped on confirm", async () => {
     const p = await m.previewOpeningImport(accountant, ref(), csvFile([header, [`${tag}-STU-1`, "", "", "", "999"]]));
     expect(p.plan.counts).toMatchObject({ new: 0, existing: 1 });
@@ -164,7 +171,9 @@ describe.skipIf(!enabled)("fee previous dues (integration)", () => {
     const prev = view.invoices.find((i) => i.installmentName === "Previous dues")!;
     expect(prev).toBeDefined();
     await m.collectPayment(accountant, cash("1250.50", { invoiceIds: [prev.id] }));
-    const inv = await m.prisma.feeInvoice.findFirstOrThrow({ where: { academicSessionId: sessionId, kind: "OPENING_BALANCE" }, select: { status: true, lateFee: true, total: true } });
+    // The invoice just paid: the review-L1 test above cancelled an earlier one, so "the first OPENING_BALANCE row" is
+    // ambiguous (Postgres returns either without an ORDER BY).
+    const inv = await m.prisma.feeInvoice.findUniqueOrThrow({ where: { id: prev.id }, select: { status: true, lateFee: true, total: true } });
     // The session's FLAT late fee (100) applies to overdue previous dues too, and the cash covered only 1250.50.
     expect(inv.lateFee.toFixed(2)).toBe("100.00");
     expect(inv.status).toBe("PARTIAL");
