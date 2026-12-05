@@ -45,7 +45,7 @@ describe.skipIf(!enabled)("portal attendance (integration)", () => {
     await m.changeAcademicSessionStatus(root, sessionId, "ACTIVE");
     classId = (await m.createClass(root, { code: `${tag}-B`, name: `${run} Class B`, numericLevel: 3, displayOrder: 0, defaultSectionCapacity: null }))!.id;
     sectionId = (await m.createSectionsBulk(root, { academicSessionId: sessionId, classId, names: ["A"], capacity: 40 }))[0].id;
-    const { id } = await m.createDraft(officer, { academicSessionId: sessionId, classId, firstName: "Meera", middleName: null, lastName: "Example", dob: "2016-05-01", gender: "FEMALE" });
+    const { id } = await m.createDraft(officer, { academicSessionId: sessionId, classId, firstName: "Meera", middleName: null, lastName: "Example", dob: FIXTURE_DOB, gender: "FEMALE" });
     await m.updateGuardiansStep(officer, { id, version: await appVersion(id), guardians: [{ relation: "MOTHER", name: "Synthetic Parent Meera", phone: `105${String(Date.now() % 1e7).padStart(7, "0")}`, altPhone: null, email: null, occupation: null, isPrimary: true, isEmergencyContact: true }] });
     await m.updateContactStep(officer, { id, version: await appVersion(id), phone: null, email: null, address });
     await m.submitApplication(officer, id, await appVersion(id));

@@ -10,6 +10,12 @@
 
 ## Log
 
+### 2026-12-05 — Test restored from development; Phase 6 integration re-run
+- **Test branch (owner-approved):** restored from the head of development at 14:53:37Z (`neon branches restore`; Test's parent was production, so "reset from parent" would have emptied it). Old state kept as `test-pre-reset-20261205`. Test is now a child of development, same endpoint; `prisma migrate status` 18 / 18 up to date. Development and production untouched.
+- **Fixture fixes (no app change):** `portal-6b` fixed DOB 2016 → `FIXTURE_DOB`; `portal-6b-m2` homework attachment through `prepareUpload` / `recordUpload` on the in-memory driver (the hand-made row violated `stored_file_private_encrypted` and the key rule) and the leaver's session validated after the withdrawal (a stale context had let the read through; a real request builds the context fresh and is refused — now asserted).
+- **Phase 6 on Test:** portal-shell 6/6, guardian-links 6/6, portal-idor 7/7, portal-6b 3/3, portal-6b-m2 4/4, portal-6b-m3 4/4, notices 7/7, notifications 8/8, portal-accounts 7/8 (the section-run case timed out at 60 s under memory pressure; passed 2026-11-26; re-run pending). **Not run:** payment-claims, student-accounts — the run was stopped by the host for low memory.
+- Gates: eslint on the changed files ✓, typecheck ✓.
+
 ### 2026-12-05 — Project audit; KI-109 fixed (test reader, no app change)
 - **Audit (read-only):** `main` = `2621392` = origin, all local branches merged; development and Test both 18 / 18 migrations, up to date (`prisma migrate status`); `env:check` fails only on `PRIVATE_STORAGE_LOCAL_DIR` (owner to add); lint ✓, typecheck ✓, check:deps ✓, unit 115 files / 3,073 ✓, `next build` ✓. CI on `main` (push of `2621392`) **failed** in the unit step on KI-109. Production not connected.
 - **KI-109 resolved:** cause in `tests/pdf-text.ts` (streams cut at the first `endstream` instead of at `/Length`; CR-ending compressed data dropped silently → empty page text). The reader now follows xref → page tree → `/Contents`; new `tests/unit/pdf-text.test.ts` (3) fails with the old reader (`expected '' …`) and passes with the new one.

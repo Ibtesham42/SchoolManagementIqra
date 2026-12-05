@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
 import { FIXTURE_DOB, freeFixtureYear } from "./fixture-year";
@@ -18,6 +17,7 @@ const load = async () => ({
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/lib/storage/driver")),
+  ...(await import("@/modules/files/files.service")),
   ...(await import("@/modules/settings/settings.service")),
   ...(await import("@/modules/academic/classes.service")),
   ...(await import("@/modules/academic/sections.service")),
@@ -80,15 +80,18 @@ describe.skipIf(!enabled)("portal report cards and homework (integration)", () =
       data: { academicSessionId: opts.sessionId ?? sessionId, sectionId, classSubjectId: opts.classSubjectId ?? classSubjectId, title, details: "Synthetic details", assignedOn: d(dueOn), dueOn: d(dueOn), deletedAt: opts.deleted ? new Date() : null },
     });
     if (opts.file) {
-      const key = `test/${run}/${randomBytes(6).toString("hex")}.pdf`;
-      const bytes = new TextEncoder().encode("%PDF-1.4 synthetic");
-      await m.getStorageDriver().put(key, bytes);
-      await m.prisma.storedFile.create({ data: { visibility: "PRIVATE", provider: "local", storageKey: key, originalName: "9B_Synthetic_Pupil_list.pdf", mimeType: "application/pdf", sizeBytes: bytes.length, sha256: "0".repeat(64), purpose: "homework.attachment", ownerType: "Homework", ownerId: h.id } });
+      // Through the app's own upload path (validate, encrypt, write, record): PRIVATE rows must be encrypted (DB CHECK).
+      const bytes = new TextEncoder().encode("%PDF-1.4 synthetic homework sheet");
+      const prepared = await m.prepareUpload(root, "homework.attachment", bytes, "9B_Synthetic_Pupil_list.pdf", { type: "Homework", id: h.id });
+      await m.prisma.$transaction((tx) => m.recordUpload(tx, root, prepared));
     }
     return h.id;
   }
 
   beforeAll(async () => {
+    // Homework attachments go to the in-memory storage driver, like the other upload suites (hr-documents,
+    // admission-documents): tests never write into the app's private storage folder.
+    m.setStorageDriverForTests(new m.MemoryDriver());
     await (await import("./catalog-setup")).ensureCatalog();
     [root, principal, officer] = await Promise.all([staff("root", "SUPER_ADMIN"), staff("pr", "PRINCIPAL"), staff("ao", "ADMISSION_OFFICER")]);
     sessionId = (await m.createAcademicSession(root, { name: `${year}-${String((year + 1) % 100).padStart(2, "0")}`, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` })).id;
@@ -144,9 +147,10 @@ describe.skipIf(!enabled)("portal report cards and homework (integration)", () =
   });
 
   it("attachments: a blocked link, a leaver and an old session after promotion are refused", async () => {
-    const parentL = await parentOf("pl", kid.L.guardianId);
     await m.prisma.student.update({ where: { id: kid.L.studentId }, data: { status: "WITHDRAWN" } });
     await m.prisma.studentStatusChange.create({ data: { studentId: kid.L.studentId, fromStatus: "ACTIVE", toStatus: "WITHDRAWN", reason: "Synthetic", effectiveDate: d(`${year}-10-01`) } });
+    // The session is validated AFTER the withdrawal, as on the next real request (the portal context is built then).
+    const parentL = await parentOf("pl", kid.L.guardianId);
     await expect(m.readPortalHomeworkAttachment(parentL, hw.own, window)).rejects.toThrow("Not found.");
     // Promotion: B's homework of the old session is refused once B's current enrollment is in the new session.
     const next = (await m.createAcademicSession(root, { name: `${year + 1}-${String((year + 2) % 100).padStart(2, "0")}`, startDate: `${year + 1}-04-01`, endDate: `${year + 2}-03-31` })).id;
