@@ -10,6 +10,11 @@
 
 ## Log
 
+### 2026-12-05 — Project audit; KI-109 fixed (test reader, no app change)
+- **Audit (read-only):** `main` = `2621392` = origin, all local branches merged; development and Test both 18 / 18 migrations, up to date (`prisma migrate status`); `env:check` fails only on `PRIVATE_STORAGE_LOCAL_DIR` (owner to add); lint ✓, typecheck ✓, check:deps ✓, unit 115 files / 3,073 ✓, `next build` ✓. CI on `main` (push of `2621392`) **failed** in the unit step on KI-109. Production not connected.
+- **KI-109 resolved:** cause in `tests/pdf-text.ts` (streams cut at the first `endstream` instead of at `/Length`; CR-ending compressed data dropped silently → empty page text). The reader now follows xref → page tree → `/Contents`; new `tests/unit/pdf-text.test.ts` (3) fails with the old reader (`expected '' …`) and passes with the new one.
+- Gates: lint ✓, typecheck ✓, check:deps ✓, unit 116 files / 3,076 ✓.
+
 ### 2026-11-26 — Phase 6C-M5: first integration run on Test; Phase 7 plan approved
 - **Environment (owner-approved):** KI-059 fixed. A script that never printed the strings added `TEST_DATABASE_URL`, `TEST_TARGET_*`, `SEED_TARGET_*` and `FORBIDDEN_ENDPOINT_IDS` to `.env`. `env:check` passes every identity check; `PRIVATE_STORAGE_LOCAL_DIR` is still missing (owner to add; the classifier blocked the write). Both local `.env` backups are kept on the owner's instruction.
 - **First real integration run (all phases):** 151 / 220 passed, 69 failed. Almost all failures were fixtures (KI-110).

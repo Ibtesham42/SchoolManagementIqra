@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed (tests)
+- The PDF text reader used by the tests sometimes read a page as empty (KI-109), which made the receipt PDF test and CI fail at random. It now reads PDFs by their structure. No change to the application.
+
 ### Added (Phase 6A — parent and student portal, first part)
 - **Portal** (`/portal`): parents and students who sign in now get their own simple, phone-first area instead of the staff ERP — a home page listing their children, a read-only profile for each child (Student ID, admission number, class and section, roll number, date of birth), a child switcher for families with more than one child, and an account page to change the password or sign out other devices. (Accounts for parents are issued by the school office in the next step.)
 

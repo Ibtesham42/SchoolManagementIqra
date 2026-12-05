@@ -50,19 +50,64 @@ function decodeStrings(operand: string): string {
   return out;
 }
 
+/**
+ * KI-109: the page content streams, in page order, read through the PDF's own structure — the xref table
+ * (`startxref`), the page tree (`/Root` → `/Pages` → `/Kids`) and each page's `/Contents`, with every stream cut
+ * at its declared `/Length`. The earlier version scanned for `stream … \nendstream` and kept any inflatable stream
+ * containing `BT`: compressed data ending in a CR byte was cut one byte short (inflate failed, the page silently
+ * vanished) and a stray stream could shift the page numbering — both give an empty page 1 now and then. Anything
+ * unexpected now throws, so a failure names its cause instead of reading as "no text".
+ */
 function pageContentStreams(pdf: Buffer): string[] {
   const raw = pdf.toString("latin1");
-  const streams: string[] = [];
-  for (const m of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
-    let content: string;
-    try {
-      content = inflateSync(Buffer.from(m[1], "latin1")).toString("latin1");
-    } catch {
-      continue; // images and other binary streams
-    }
-    if (/\bBT\b/.test(content)) streams.push(content);
+  const startxref = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(raw);
+  if (!startxref) throw new Error("pdf-text: no startxref");
+  const xrefAt = Number(startxref[1]);
+  const header = /^xref\r?\n(\d+) (\d+)\r?\n/.exec(raw.slice(xrefAt));
+  if (!header) throw new Error("pdf-text: classic xref table expected");
+  const first = Number(header[1]);
+  const offsets = new Map<number, number>();
+  const table = raw.slice(xrefAt + header[0].length);
+  for (let i = 0; i < Number(header[2]); i++) {
+    const entry = /^(\d{10}) (\d{5}) ([nf])/.exec(table.slice(i * 20, i * 20 + 20));
+    if (!entry) throw new Error(`pdf-text: bad xref entry ${first + i}`);
+    if (entry[3] === "n") offsets.set(first + i, Number(entry[1]));
   }
-  return streams;
+
+  const dictOf = (num: number): { dict: string; dataAt: number } => {
+    const at = offsets.get(num);
+    if (at === undefined) throw new Error(`pdf-text: object ${num} not in xref`);
+    const head = new RegExp(`^${num} \\d+ obj\\s*`).exec(raw.slice(at, at + 32));
+    if (!head) throw new Error(`pdf-text: object ${num} not at its xref offset`);
+    const bodyAt = at + head[0].length;
+    const end = /stream\r?\n|endobj/.exec(raw.slice(bodyAt));
+    if (!end) throw new Error(`pdf-text: object ${num} is not terminated`);
+    const dict = raw.slice(bodyAt, bodyAt + end.index);
+    return { dict, dataAt: end[0].startsWith("stream") ? bodyAt + end.index + end[0].length : -1 };
+  };
+  const refs = (value: string) => [...value.matchAll(/(\d+) \d+ R/g)].map((m) => Number(m[1]));
+  const entry = (dict: string, key: string) => new RegExp(`/${key}\\s*(\\[[^\\]]*\\]|\\d+ \\d+ R|\\d+|/\\w+)`).exec(dict)?.[1] ?? "";
+
+  const streamOf = (num: number): string => {
+    const { dict, dataAt } = dictOf(num);
+    if (dataAt < 0) throw new Error(`pdf-text: object ${num} has no stream`);
+    const lengthValue = entry(dict, "Length");
+    const length = /R$/.test(lengthValue) ? Number(dictOf(refs(lengthValue)[0]).dict.trim()) : Number(lengthValue);
+    if (!Number.isInteger(length)) throw new Error(`pdf-text: object ${num} has no usable /Length`);
+    const data = pdf.subarray(dataAt, dataAt + length);
+    return (entry(dict, "Filter") === "/FlateDecode" ? inflateSync(data) : data).toString("latin1");
+  };
+
+  const trailer = raw.slice(raw.lastIndexOf("trailer"));
+  const pages: string[] = [];
+  const walk = (num: number, depth: number) => {
+    if (depth > 32) throw new Error("pdf-text: page tree too deep");
+    const { dict } = dictOf(num);
+    if (/\/Type\s*\/Pages\b/.test(dict)) for (const kid of refs(entry(dict, "Kids"))) walk(kid, depth + 1);
+    else if (/\/Type\s*\/Page\b/.test(dict)) pages.push(refs(entry(dict, "Contents")).map(streamOf).join("\n"));
+  };
+  walk(refs(entry(dictOf(refs(entry(trailer, "Root"))[0]).dict, "Pages"))[0], 0);
+  return pages;
 }
 
 export function extractTextRuns(pdf: Buffer): TextRun[] {
