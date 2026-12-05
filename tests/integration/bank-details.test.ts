@@ -61,8 +61,8 @@ describe.skipIf(!enabled)("PAN / bank details (integration)", () => {
     const shown = await m.getBankDetails(hr, empA);
     expect(shown).toMatchObject({ pan: "XXXXXX999A", bankAccount: "XXXXXXXXXXX3456", bankIfsc: "SBIN0001234" });
     const log = await m.prisma.auditLog.findFirstOrThrow({ where: { action: "employee.bank_details_update", entityId: empA }, orderBy: { at: "desc" } });
-    expect(JSON.stringify(log)).not.toContain(PAN);
-    expect(JSON.stringify(log)).not.toContain(ACC);
+    expect(JSON.stringify({ before: log.before, after: log.after })).not.toContain(PAN);
+    expect(JSON.stringify({ before: log.before, after: log.after })).not.toContain(ACC);
     expect(log.after).toMatchObject({ panChanged: true, bankAccountChanged: true });
   });
 

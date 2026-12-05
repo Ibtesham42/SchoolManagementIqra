@@ -123,7 +123,7 @@ describe.skipIf(!enabled)("student attendance (integration)", () => {
     const row = await m.prisma.studentAttendance.findFirstOrThrow({ where: { enrollmentId: absent.enrollmentId, date: d(day) } });
     expect(row).toMatchObject({ status: "EXCUSED", correctionReason: "Synthetic SECRET-R" });
     const log = await m.prisma.auditLog.findFirstOrThrow({ where: { action: "student_attendance.correct", entityId: sectionId } });
-    expect(JSON.stringify(log)).not.toContain("SECRET-R");
+    expect(JSON.stringify({ before: log.before, after: log.after })).not.toContain("SECRET-R");
   });
 
   it("read-only roles: the Principal reads but can't mark; HR (no student permissions) is refused", async () => {

@@ -87,6 +87,7 @@ describe.skipIf(!enabled)("HR leave requests (integration)", () => {
         username: `${run}-${suffix}`,
         displayName: `Synthetic ${suffix}`,
         passwordHash: "x",
+        ...(roleKey === "PARENT" || roleKey === "STUDENT" ? { privacyConsentAt: new Date(), privacyConsentVersion: "1" } : {}), // portal accounts need consent for a session (6A)
         roles: { create: { roleId: role.id } },
       },
     });
@@ -284,7 +285,7 @@ describe.skipIf(!enabled)("HR leave requests (integration)", () => {
         toDate: monday(9, 2, 4),
       }),
     ); // unpaid: no balance needed
-    expect(u.days).toBe("10");
+    expect(u.days).toBe("11"); // Mon of week 1 .. Fri of week 2 = 12 days − 1 Sunday (weekly off: Sundays only)
     for (const id of [a.id, h.id, u.id])
       await m.cancelLeave(id === h.id ? teacher : teacher2, {
         id,

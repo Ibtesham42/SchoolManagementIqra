@@ -15,6 +15,7 @@ const load = async () => ({
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/modules/hr/leave-setup.service")),
+  ...(await import("@/modules/hr/leave.schemas")),
   ...(await import("@/modules/settings/settings.service")),
 });
 const m = enabled
@@ -47,6 +48,7 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
         username: `${run}-${suffix}`,
         displayName: `Synthetic ${suffix}`,
         passwordHash: "x",
+        ...(roleKey === "PARENT" || roleKey === "STUDENT" ? { privacyConsentAt: new Date(), privacyConsentVersion: "1" } : {}), // portal accounts need consent for a session (6A)
         roles: { create: { roleId: role.id } },
       },
     });
@@ -164,12 +166,15 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
       m.createLeaveType(hr, typeInput({ name: `${run} Other` })),
     ).rejects.toBeInstanceOf(m.ConflictError);
     await expect(
+      // Through the action's schema (trim, collapse spaces), as in the app: the same name in other case and spacing.
       m.createLeaveType(
         hr,
-        typeInput({
-          code: `${tag}XX`,
-          name: `  ${run.toUpperCase()}   casual `,
-        }),
+        m.createLeaveTypeSchema.parse(
+          typeInput({
+            code: `${tag}XX`,
+            name: `  ${run.toUpperCase()}   casual `,
+          }),
+        ),
       ),
     ).rejects.toBeInstanceOf(m.ConflictError);
     await m.updateLeaveType(hr, {
@@ -392,7 +397,7 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
       await m.prisma.auditLog.count({
         where: {
           action: "settings.weekly_off_update",
-          createdAt: { gte: new Date(Date.now() - 60_000) },
+          at: { gte: new Date(Date.now() - 60_000) }, // AuditLog's timestamp column is `at` (KI-064)
         },
       }),
     ).toBeGreaterThan(0);

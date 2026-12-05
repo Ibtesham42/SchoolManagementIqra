@@ -20,7 +20,7 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 describe.skipIf(!enabled)("payroll employee salaries (integration)", () => {
   const run = `sl${Date.now().toString(36)}`;
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
-  const Y = 2100 + Math.floor(Math.random() * 700);
+  let Y = 0; // set in beforeAll: the first year still open for salary changes on Test
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
   let hr: Ctx, principal: Ctx, accountant: Ctx;
   let empHr: string, empP: string, empT: string, structureId: string;
@@ -33,6 +33,16 @@ describe.skipIf(!enabled)("payroll employee salaries (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    // Salaries may start at most 12 months ahead, and every approved / paid payroll month on or after a month closes it
+    // (P5, P16), school-wide. So: the year after the last approved / paid payroll month on Test (never before the
+    // fixture staff joined, 2020-06), and it must still fit inside the 12-month limit.
+    const last = await m.prisma.payrollRun.findFirst({ where: { status: { in: ["APPROVED", "PAID"] } }, orderBy: { month: "desc" }, select: { month: true } });
+    Y = Math.max(2021, (last?.month.getUTCFullYear() ?? 0) + 1);
+    const limit = new Date();
+    limit.setUTCMonth(limit.getUTCMonth() + 12);
+    if (`${Y}-07` > limit.toISOString().slice(0, 7)) {
+      throw new Error(`No payroll year is open on Test (last approved / paid month ${last?.month.toISOString().slice(0, 7)}); remove leftover payroll runs.`);
+    }
     const [h, p, a, t] = [await user("hr", "HR_MANAGER"), await user("pr", "PRINCIPAL"), await user("acc", "ACCOUNTANT"), await user("t", "TEACHER")];
     empHr = await linkTeachingEmployee(m.prisma, tag, h.id, { staffType: "NON_TEACHING" });
     empP = await linkTeachingEmployee(m.prisma, tag, p.id);
@@ -62,7 +72,7 @@ describe.skipIf(!enabled)("payroll employee salaries (integration)", () => {
     await m.decideSalary(principal, { id: p.id, version: row.version, decision: "APPROVE", note: "" });
     const history = (await m.getEmployeeSalaries(accountant, empT)).history;
     expect(history[0]).toMatchObject({ status: "APPROVED" });
-    const logs = await m.prisma.auditLog.findMany({ where: { entityId: p.id } });
+    const logs = await m.prisma.auditLog.findMany({ where: { entityId: p.id }, select: { action: true, before: true, after: true } });
     expect(logs.map((l) => l.action).sort()).toEqual(["employee_salary.approve", "employee_salary.propose"]);
     expect(JSON.stringify(logs)).not.toContain("30000");
   });

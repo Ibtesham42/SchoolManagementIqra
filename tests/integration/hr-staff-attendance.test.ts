@@ -58,7 +58,7 @@ describe.skipIf(!enabled)("HR staff attendance (integration)", () => {
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
     return m.prisma.user.create({
-      data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } },
+      data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...(roleKey === "PARENT" || roleKey === "STUDENT" ? { privacyConsentAt: new Date(), privacyConsentVersion: "1" } : {}), roles: { create: { roleId: role.id } } }, // portal accounts need consent (6A)
     });
   }
 
@@ -150,7 +150,7 @@ describe.skipIf(!enabled)("HR staff attendance (integration)", () => {
     const a = await row(empT, day);
     expect(a).toMatchObject({ status: "LATE", correctionReason: "Synthetic SECRET-C", version: v1 + 1 });
     const log = await m.prisma.auditLog.findFirstOrThrow({ where: { action: "staff_attendance.correct", entityId: day } });
-    expect(JSON.stringify(log)).not.toContain("SECRET-C");
+    expect(JSON.stringify({ before: log.before, after: log.after })).not.toContain("SECRET-C"); // the row id is a BigInt
     expect(log.after).toMatchObject({ corrections: [{ employeeId: empT, before: "PRESENT", after: "LATE" }] });
   });
 

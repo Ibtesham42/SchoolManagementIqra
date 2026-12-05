@@ -26,6 +26,8 @@ describe.skipIf(!enabled)("payroll runs (integration)", () => {
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const Y = 1950 + Math.floor(Math.random() * 40);
   const MONTH = `${Y}-03`;
+  // The working day left unmarked in the P4 test: the 15th, or the next day if the 15th is a Sunday (the weekly off).
+  const GAP = [15, 16].map((n) => `${MONTH}-${n}`).find((x) => new Date(`${x}T00:00:00Z`).getUTCDay() !== 0)!;
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
   let hr: Ctx, principal: Ctx, accountant: Ctx, superAdmin: Ctx, teacherA: Ctx;
   let empA: string, empB: string, structureId: string;
@@ -101,9 +103,9 @@ describe.skipIf(!enabled)("payroll runs (integration)", () => {
     await expect(m.prepareRun(accountant, { id: r.id, version: r.version })).rejects.toThrow(/working days or calendar days/);
     await m.prisma.schoolSetting.updateMany({ data: { payrollDayBasis: "WORKING_DAYS" } });
     await attendance(empA, { [`${MONTH}-07`]: "ABSENT" });
-    await attendance(empB, {}, [`${MONTH}-15`]); // one working day left unmarked
+    await attendance(empB, {}, [GAP]); // one working day left unmarked
     await expect(m.prepareRun(accountant, { id: r.id, version: r.version })).rejects.toThrow(/isn't complete for 1 staff/);
-    await m.prisma.employeeAttendance.create({ data: { employeeId: empB, date: d(`${MONTH}-15`), status: "PRESENT" } });
+    await m.prisma.employeeAttendance.create({ data: { employeeId: empB, date: d(GAP), status: "PRESENT" } });
   });
 
   it("prepares snapshot slips from approved salaries; staff without one are listed; amounts never audited", async () => {
@@ -123,7 +125,7 @@ describe.skipIf(!enabled)("payroll runs (integration)", () => {
     // 31000 × (working − 1) / working, half-up to 2 dp.
     const expected = Math.round((31000 * (working - 1) * 100) / working) / 100;
     expect(slip.net.toFixed(2)).toBe(expected.toFixed(2));
-    const logs = await m.prisma.auditLog.findMany({ where: { entityId: r.id } });
+    const logs = await m.prisma.auditLog.findMany({ where: { entityId: r.id }, select: { action: true, before: true, after: true } });
     expect(JSON.stringify(logs)).not.toMatch(/31000|29\d{3}\./);
   });
 
@@ -167,7 +169,7 @@ describe.skipIf(!enabled)("payroll runs (integration)", () => {
     expect(reopened.slips.map((s) => s.slipNo).sort()).toEqual([...numbers].sort());
     const log = await m.prisma.auditLog.findFirstOrThrow({ where: { action: "payroll_run.reopen", entityId: r.id } });
     expect(log.after).toMatchObject({ reasonGiven: true });
-    expect(JSON.stringify(log)).not.toContain("Synthetic correction"); // free text stays out of audit rows (review L3)
+    expect(JSON.stringify({ before: log.before, after: log.after })).not.toContain("Synthetic correction"); // free text stays out of audit rows (review L3)
   });
 
   it("3C-M5: an adjustment needs a re-prepare before approval; payments can't exceed the net; the run is PAID when every slip is paid", async () => {
@@ -192,7 +194,7 @@ describe.skipIf(!enabled)("payroll runs (integration)", () => {
     const paid = await m.getRun(accountant, r.id);
     expect(paid.status).toBe("PAID");
     await expect(m.reopenRun(principal, { id: r.id, version: paid.version, reason: "Synthetic" })).rejects.toThrow(/payments/);
-    const logs = await m.prisma.auditLog.findMany({ where: { action: { startsWith: "salary_payment" } , entityId: { in: [after.id, r.id] } } });
+    const logs = await m.prisma.auditLog.findMany({ where: { action: { startsWith: "salary_payment" }, entityId: { in: [after.id, r.id] } }, select: { action: true, before: true, after: true } });
     expect(JSON.stringify(logs)).not.toMatch(/UTR1|BATCH|Synthetic bonus/);
 
     // My salary slips: the teacher sees their own slip, not another's.
@@ -216,6 +218,6 @@ describe.skipIf(!enabled)("payroll runs (integration)", () => {
     expect((Number(basic.total) + Number(bonus.total)).toFixed(2)).toBe(run.totalGross.toFixed(2));
     const log = await m.prisma.auditLog.findFirstOrThrow({ where: { action: "payroll_run.export", entityId: r.id }, orderBy: { at: "desc" } });
     expect(log.after).toMatchObject({ rows: 2, format: "csv" });
-    expect(JSON.stringify(log)).not.toMatch(/SLIP-|Synthetic/);
+    expect(JSON.stringify({ before: log.before, after: log.after })).not.toMatch(/SLIP-|Synthetic/);
   });
 });

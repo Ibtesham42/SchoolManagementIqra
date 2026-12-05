@@ -10,6 +10,11 @@
 
 ## Log
 
+### 2026-12-05 — Phase 3 integration green on Test (3B, 3C)
+- **Phase 3B:** hr-leave-setup 9/9, hr-leave-requests 13/13, hr-staff-attendance 9/9. **Phase 3C:** payroll-structures 4/4, payroll-salaries 4/4, payroll-runs 7/7, bank-details 4/4. With 3A (33) Phase 3 is **83 / 83**.
+- **Fixture fixes (no app change):** audit filter on `createdAt` → `at` (KI-064); leave-type duplicate name goes through the action schema (trim / collapse) like the app; consent for PARENT / STUDENT test users (6A rule) in the three 3B suites; whole audit rows stringified (BigInt `id`) → `before` / `after` only (bank-details, payroll-runs ×2, payroll-salaries, student-attendance, staff-attendance); leave days expected 10 → 11 (Mon week 1 – Fri week 2 with Sundays off — the app was right; the old value also left balance behind and failed the two concurrency cases after it, which pass now); payroll-salaries used years 2100–2800 beyond the 12-month limit → the year after the last approved / paid payroll month on Test (approved months close earlier ones, P5); payroll-runs' unmarked day can no longer fall on a Sunday.
+- Gates: eslint on the changed files ✓, typecheck ✓.
+
 ### 2026-12-05 — Phase 3A integration green; change detection fixed for jsonb values (app fix)
 - **App defect found on Test:** change detection compared `JSON.stringify` output, but Postgres `jsonb` returns object keys shortest-first, so a value read back from a jsonb column (teacher qualifications, addresses, emergency contacts, ID formats) looked changed on every save: the `teacher_profile.update` audit listed `qualifications` although only `specializations` changed, and a save that changed nothing still bumped the version and wrote an audit row. No data lost or exposed. **Fix:** `src/lib/json-equal.ts` (`jsonEqual` / `canonicalJson`, key-order-insensitive, `JSON.stringify` semantics otherwise) used in all 9 comparisons (admissions.rules, hr.rules, leave-setup, teacher-profiles, payroll structures ×2, settings ×2, students.rules). `tests/unit/json-equal.test.ts` (4, incl. the jsonb case and a source scan that forbids the old pattern).
 - **Phase 3A on Test:** hr-core 9/9, hr-accounts 9/9, hr-lifecycle 9/9, hr-documents 4/4, hr-dashboard 2/2.
