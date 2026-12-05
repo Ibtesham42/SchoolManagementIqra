@@ -10,6 +10,11 @@
 
 ## Log
 
+### 2026-12-05 — All Phase 6 integration suites pass on Test; dependency advisories (KI-111)
+- **Phase 6 on Test (complete):** portal-shell 6/6, portal-accounts 8/8, guardian-links 6/6, portal-idor 7/7, portal-6b 3/3, portal-6b-m2 4/4, portal-6b-m3 4/4, notices 7/7, notifications 8/8, payment-claims 10/10, student-accounts 8/8 — 11 / 11 files, 71 tests. Fixture fix: `portal-accounts` surname unique per run (a re-run after an aborted run hit the admission duplicate check on its leftover children — the check working as designed).
+- **CI audit (KI-111, owner decisions):** overrides `cross-spawn` 7.1.2 and `effect` 3.22.6 (Prisma CLI); `glob` via exceljs accepted, CI audit gate `--audit-level=high`. `npm audit --omit=dev --audit-level=high` ✓ (6 moderate left, all the glob chain).
+- Gates: lint ✓, typecheck ✓, check:deps ✓, unit 116 files / 3,076 ✓ (incl. the exceljs import tests), `next build` ✓; `prisma validate` / `generate` / `migrate status` ✓.
+
 ### 2026-12-05 — Test restored from development; Phase 6 integration re-run
 - **Test branch (owner-approved):** restored from the head of development at 14:53:37Z (`neon branches restore`; Test's parent was production, so "reset from parent" would have emptied it). Old state kept as `test-pre-reset-20261205`. Test is now a child of development, same endpoint; `prisma migrate status` 18 / 18 up to date. Development and production untouched.
 - **Fixture fixes (no app change):** `portal-6b` fixed DOB 2016 → `FIXTURE_DOB`; `portal-6b-m2` homework attachment through `prepareUpload` / `recordUpload` on the in-memory driver (the hand-made row violated `stored_file_private_encrypted` and the key rule) and the leaver's session validated after the withdrawal (a stale context had let the read through; a real request builds the context fresh and is refused — now asserted).

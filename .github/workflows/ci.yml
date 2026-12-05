@@ -68,8 +68,11 @@ jobs:
       - name: Unit tests (no database)
         run: npm run test:unit
 
+      # Blocks high / critical advisories. Gate raised from "low" on 2026-12-05 (owner decision): the moderate glob
+      # advisory GHSA-c6wh-w8c3-cv3g reaches us only through exceljs (glob 7, no patch in that line) — accepted and
+      # tracked as KI-111. Lower the gate back to "low" once exceljs moves off glob 7.
       - name: Production dependency security audit
-        run: npm audit --omit=dev --audit-level=low
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Production build
         run: npm run build
