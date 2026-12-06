@@ -154,7 +154,7 @@ Online payments (PENDING payments, gateway columns, PaymentGatewayEvent U(gatewa
 
 ## 9. Transport
 
-**Phase 7A — migration `20261130000000_phase7a_transport` (DRAFT — awaiting the owner's SQL approval; not applied anywhere).** Design: PHASE_7_PLAN.md §5 migration E, O2–O10, O36, O37, ADR-049. Offline diff + hand edits: one transaction, `lock_timeout`, 28 CHECKs. Expand-only: seven enums and seven new tables; no existing table changes. Vehicle service / fuel logs and coordinates are out of scope (O36).
+**Phase 7A — migration `20261130000000_phase7a_transport` (SQL owner-approved 2026-12-06; **applied to development and Test 2026-12-06** — `migrate deploy`, 19/19, drift exit 0, `db:check` ✓ on both, only `_prisma_migrations` changed among existing tables; not Production).** Design: PHASE_7_PLAN.md §5 migration E, O2–O10, O36, O37, ADR-049. Offline diff + hand edits: one transaction, `lock_timeout`, 28 CHECKs. Expand-only: seven enums and seven new tables; no existing table changes. Vehicle service / fuel logs and coordinates are out of scope (O36).
 
 | Model | Key fields | Constraints |
 |---|---|---|

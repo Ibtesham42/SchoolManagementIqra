@@ -1,0 +1,122 @@
+import { prisma } from "@/lib/db";
+import { NotFoundError } from "@/lib/errors";
+import { hasPermission, scopeFor, type AuthContext } from "@/lib/rbac/authorize";
+import type { PermissionKey } from "@/lib/rbac/catalog";
+import { MAX_PER_CALL } from "./notifications.service";
+
+/**
+ * Phase 7A-M3 — the staff inbox (PHASE_7_PLAN.md §2.5, ADR-055, O29). Same `Notification` table as the portal inbox,
+ * kept apart by construction:
+ * - links are ERP paths only (`/erp/…`, own rule); dedupe keys use staff-only prefixes (`vehdoc:`, `crewlic:`, …) that
+ *   the portal's `notificationTarget` doesn't know (so they never render there), and portal keys have no staff
+ *   permission here (so they never render in the ERP);
+ * - recipients are re-checked on delivery: staff accounts only (no guardian / student link), active, not deleted;
+ * - read-time re-check: a row is listed, counted or opened only while the user still holds the prefix's permission at
+ *   ALL (a user who lost `transport.read` stops seeing transport alerts at the next request).
+ * In-app only (no email / SMS). Bodies carry no sensitive data (no licence or document numbers).
+ */
+export type StaffNotificationType = "transport.document_expiry" | "transport.licence_expiry";
+
+export interface StaffNotificationDraft {
+  userId: string;
+  type: StaffNotificationType;
+  title: string;
+  body: string;
+  link: string;
+  dedupeKey: string;
+}
+
+/** Staff key prefix → the permission (at ALL) needed to see the row. Later phases add schooldoc / assetmaint / duty / lowstock. */
+export const STAFF_KEY_PERMISSION: Readonly<Record<string, PermissionKey>> = {
+  vehdoc: "transport.read",
+  crewlic: "transport.read",
+};
+
+const STAFF_LINK = /^\/erp\/[A-Za-z0-9/_-]{1,200}(#[a-z-]{1,30})?$/;
+const BATCH = 500;
+const SCAN = 200;
+const SHOWN = 50;
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+export const isStaffLink = (link: string | null): link is string => link !== null && STAFF_LINK.test(link);
+
+/** The permission a stored staff notification needs, from its dedupe key; null = not a staff notification. */
+export function staffNotificationPermission(dedupeKey: string | null): PermissionKey | null {
+  if (!dedupeKey) return null;
+  const prefix = dedupeKey.split(":")[0];
+  return Object.hasOwn(STAFF_KEY_PERMISSION, prefix) && dedupeKey.length > prefix.length + 1 ? STAFF_KEY_PERMISSION[prefix] : null;
+}
+
+/**
+ * Inserts staff drafts (deduplicated by (user, key), batched, capped). Drops drafts with a non-ERP link, a non-staff
+ * key, or a recipient that isn't an active staff account. Returns how many rows were new. Call AFTER commit.
+ */
+export async function deliverStaff(drafts: readonly StaffNotificationDraft[]): Promise<number> {
+  const candidates = drafts.filter((d) => d.userId && isStaffLink(d.link) && staffNotificationPermission(d.dedupeKey) !== null).slice(0, MAX_PER_CALL);
+  if (candidates.length === 0) return 0;
+  const ids = [...new Set(candidates.map((d) => d.userId))];
+  const staff = new Set<string>();
+  for (let i = 0; i < ids.length; i += BATCH) {
+    const rows = await prisma.user.findMany({ where: { id: { in: ids.slice(i, i + BATCH) }, isActive: true, deletedAt: null, guardianId: null, studentId: null }, select: { id: true } });
+    for (const r of rows) staff.add(r.id);
+  }
+  const rows = candidates
+    .filter((d) => staff.has(d.userId))
+    .map((d) => ({ userId: d.userId, type: d.type, title: cut(d.title, 120), body: cut(d.body, 300), link: d.link, channel: "IN_APP" as const, dedupeKey: cut(d.dedupeKey, 120) }));
+  let created = 0;
+  for (let i = 0; i < rows.length; i += BATCH) created += (await prisma.notification.createMany({ data: rows.slice(i, i + BATCH), skipDuplicates: true })).count;
+  return created;
+}
+
+// ───────────────────────────── the staff user's own rows ─────────────────────────────
+
+function gate(ctx: AuthContext): void {
+  if (ctx.portal) throw new NotFoundError("Not found.");
+}
+const allowed = (ctx: AuthContext, dedupeKey: string | null) => {
+  const p = staffNotificationPermission(dedupeKey);
+  return p !== null && hasPermission(ctx, p) && scopeFor(ctx, p) === "ALL";
+};
+
+/** Newest first, at most 50 still-visible rows (scans the newest 200). */
+export async function listStaffNotifications(ctx: AuthContext) {
+  gate(ctx);
+  const rows = await prisma.notification.findMany({
+    where: { userId: ctx.userId, channel: "IN_APP" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: SCAN,
+    select: { id: true, dedupeKey: true, title: true, body: true, createdAt: true, readAt: true },
+  });
+  return rows
+    .filter((r) => allowed(ctx, r.dedupeKey))
+    .slice(0, SHOWN)
+    .map((r) => ({ id: r.id, title: r.title, body: r.body, createdAt: r.createdAt, readAt: r.readAt }));
+}
+
+/** The bell's unread count — rendered on navigation only, never polled. */
+export async function countStaffUnread(ctx: AuthContext): Promise<number> {
+  if (ctx.portal) return 0;
+  // Review 7A-M3 L3: no query when no staff row could be shown (no alert permission at ALL, or a pending password
+  // change — hasPermission is false then). This runs on every ERP navigation.
+  if (!Object.values(STAFF_KEY_PERMISSION).some((p) => hasPermission(ctx, p) && scopeFor(ctx, p) === "ALL")) return 0;
+  const rows = await prisma.notification.findMany({ where: { userId: ctx.userId, channel: "IN_APP", readAt: null }, orderBy: { createdAt: "desc" }, take: SCAN, select: { dedupeKey: true } });
+  return rows.filter((r) => allowed(ctx, r.dedupeKey)).length;
+}
+
+/** Marks one visible notification read and returns its ERP path. Anything else (other user, portal row, lost permission) → NotFound. */
+export async function openStaffNotification(ctx: AuthContext, id: string): Promise<string> {
+  gate(ctx);
+  const n = await prisma.notification.findFirst({ where: { id, userId: ctx.userId }, select: { id: true, dedupeKey: true, link: true, readAt: true } });
+  if (!n || !allowed(ctx, n.dedupeKey)) throw new NotFoundError("Not found.");
+  if (!n.readAt) await prisma.notification.updateMany({ where: { id: n.id, userId: ctx.userId, readAt: null }, data: { readAt: new Date() } });
+  return isStaffLink(n.link) ? n.link : "/erp/inbox";
+}
+
+/** Marks every visible unread staff row of this user read. */
+export async function markAllStaffNotificationsRead(ctx: AuthContext): Promise<number> {
+  gate(ctx);
+  const rows = await prisma.notification.findMany({ where: { userId: ctx.userId, channel: "IN_APP", readAt: null }, take: 1000, select: { id: true, dedupeKey: true } });
+  const ids = rows.filter((r) => allowed(ctx, r.dedupeKey)).map((r) => r.id);
+  if (ids.length === 0) return 0;
+  return (await prisma.notification.updateMany({ where: { id: { in: ids }, userId: ctx.userId, readAt: null }, data: { readAt: new Date() } })).count;
+}

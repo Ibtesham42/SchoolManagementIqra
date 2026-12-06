@@ -77,6 +77,11 @@ const PHASE_6A_MIGRATION = "20261126000000_phase6a_portal_accounts";
 const PHASE_6A_CHECKS = ["user_one_person", "user_privacy_consent_pair", "account_activation_expiry", "account_activation_failed_attempts", "fee_invoice_item_waiver", "fee_invoice_item_frozen_kind"];
 const PHASE_6A_FEE_CHECKS = 2;
 const PHASE_6A_PARTIAL_INDEX = "notification_user_dedupe_key";
+// Phase 7A-M1 transport (migration E): CHECKs on the seven transport tables and the partial unique indexes.
+const PHASE_7A_MIGRATION = "20261130000000_phase7a_transport";
+const PHASE_7A_TABLES = ["transport_vehicle", "vehicle_document", "transport_crew", "transport_fare_slab", "transport_route", "transport_stop", "student_transport"];
+const PHASE_7A_CHECK_COUNT = 28;
+const PHASE_7A_PARTIAL_INDEXES = ["transport_vehicle_live_reg_key", "vehicle_document_current_key", "transport_crew_active_licence_key", "student_transport_live_key"];
 const PHASE_5A_TABLES = ["fee_category", "fee_installment", "fee_structure", "fee_structure_item", "fee_concession", "fee_concession_category", "student_concession", "late_fee_rule", "student_fee_charge", "fee_invoice", "fee_invoice_item", "fee_payment", "fee_payment_allocation"];
 const PHASE_5A_PARTIAL_INDEXES = ["fee_structure_active_key", "late_fee_rule_active_key", "student_concession_live_key", "fee_invoice_live_installment_key", "fee_invoice_live_opening_key", "fee_payment_live_utr_key", "fee_payment_live_cheque_key", "fee_payment_live_card_key", "student_fee_charge_live_source_key"];
 const PHASE_5A_TRIGGERS = ["fee_payment_immutable", "fee_payment_allocation_immutable"];
@@ -349,6 +354,18 @@ async function main() {
       const idx = await client.query<{ indexdef: string }>("select indexdef from pg_indexes where schemaname = 'public' and indexname = $1", [PHASE_6A_PARTIAL_INDEX]);
       const ok = c.rows[0]?.n === String(PHASE_6A_CHECKS.length) && c.rows[0]?.v === String(PHASE_6A_CHECKS.length) && / WHERE /.test(idx.rows[0]?.indexdef ?? "");
       console.log(ok ? `✓ ${PHASE_6A_CHECKS.length} Phase 6A portal CHECK constraints validated; notification de-duplication index` : `✗ Phase 6A: ${c.rows[0]?.n}/${PHASE_6A_CHECKS.length} CHECKs present, ${c.rows[0]?.v} validated; dedupe index ${idx.rows.length ? "present" : "missing"}`);
+      if (!ok) constraintProblems++;
+    }
+
+    if (applied.has(PHASE_7A_MIGRATION)) {
+      const c = await client.query<{ n: string; v: string }>(
+        "select count(*)::text n, count(*) filter (where con.convalidated)::text v from pg_constraint con join pg_class t on t.oid = con.conrelid join pg_namespace ns on ns.oid = t.relnamespace where ns.nspname = 'public' and con.contype = 'c' and t.relname = any($1)",
+        [PHASE_7A_TABLES],
+      );
+      const idx = await client.query<{ indexdef: string }>("select indexdef from pg_indexes where schemaname = 'public' and indexname = any($1)", [PHASE_7A_PARTIAL_INDEXES]);
+      const partial = idx.rows.filter((r) => / WHERE /.test(r.indexdef)).length;
+      const ok = c.rows[0]?.n === String(PHASE_7A_CHECK_COUNT) && c.rows[0]?.v === String(PHASE_7A_CHECK_COUNT) && partial === PHASE_7A_PARTIAL_INDEXES.length;
+      console.log(ok ? `✓ ${PHASE_7A_CHECK_COUNT} Phase 7A transport CHECK constraints validated; ${partial} partial unique indexes` : `✗ Phase 7A: ${c.rows[0]?.n}/${PHASE_7A_CHECK_COUNT} CHECKs present, ${c.rows[0]?.v} validated; ${partial}/${PHASE_7A_PARTIAL_INDEXES.length} partial indexes`);
       if (!ok) constraintProblems++;
     }
 
