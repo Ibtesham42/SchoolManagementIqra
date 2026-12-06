@@ -94,6 +94,14 @@ export const APP_TABLES_IN_FK_ORDER = [
   "notice", // → academic_session, stored_file, user
   "notice_target", // → notice, school_class, section
   "notice_read", // → notice, user
+  // Phase 7A transport — migration 20261130000000 (DRAFT, awaiting SQL approval; not applied yet).
+  "transport_vehicle",
+  "vehicle_document", // → transport_vehicle, stored_file, user
+  "transport_crew", // → employee, stored_file
+  "transport_fare_slab", // → academic_session
+  "transport_route", // → academic_session, transport_vehicle, transport_crew
+  "transport_stop", // → transport_route, transport_fare_slab
+  "student_transport", // → student_enrollment, transport_route, transport_stop, user
   "audit_log",
   "notification",
   "sequence_counter",

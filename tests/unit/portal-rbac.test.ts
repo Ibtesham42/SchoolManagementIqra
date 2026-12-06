@@ -142,6 +142,11 @@ const ROWS: Row[] = [
   // Phase 6C-M1: notice attachments (staff upload / download).
   { route: "notices/[id]/attachment", method: "GET", params: () => ({ id: ID }) },
   { route: "notices/[id]/attachment", method: "POST", params: () => ({ id: ID }), body: () => "file=x" },
+  // Phase 7A-M2: vehicle documents and driver licence scans (staff only; gate before the body or the database).
+  { route: "transport/vehicles/[id]/documents", method: "POST", params: () => ({ id: ID }), body: () => "type=INSURANCE" },
+  { route: "transport/vehicles/[id]/documents/[docId]", method: "GET", params: () => ({ id: ID, docId: ID }) },
+  { route: "transport/crew/[id]/licence", method: "GET", params: () => ({ id: ID }) },
+  { route: "transport/crew/[id]/licence", method: "POST", params: () => ({ id: ID }), body: () => "file=x" },
   { route: "portal-accounts/slips", method: "POST", params: () => ({}), body: (s) => `target=guardian&studentId=${s}&guardianId=g1&mode=reset` },
   // Phase 6C-M4 (review L2): the student-account slip branch is refused to family sessions too.
   { route: "portal-accounts/slips", method: "POST", params: () => ({}), body: (s) => `target=student&studentId=${s}&mode=reset` },

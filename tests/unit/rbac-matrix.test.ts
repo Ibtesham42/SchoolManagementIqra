@@ -18,10 +18,10 @@ function ctxFor(roleKey: string, extra: Partial<AuthContext> = {}): AuthContext 
   };
 }
 
-describe("full RBAC matrix — 13 roles × 89 permissions", () => {
-  it("catalog has 13 roles and 89 permissions", () => {
+describe("full RBAC matrix — 13 roles × 94 permissions", () => {
+  it("catalog has 13 roles and 94 permissions", () => {
     expect(ROLES).toHaveLength(13);
-    expect(ALL_PERMISSION_KEYS).toHaveLength(89);
+    expect(ALL_PERMISSION_KEYS).toHaveLength(94);
   });
 
   it("docs/RBAC_MATRIX.md is up to date with the code", () => {
@@ -29,7 +29,7 @@ describe("full RBAC matrix — 13 roles × 89 permissions", () => {
     expect(onDisk).toBe(renderMatrixMarkdown());
   });
 
-  // Every one of the 13 × 89 = 1,157 cells: authorize() must agree exactly with the declared grant.
+  // Every one of the 13 × 94 = 1,222 cells: authorize() must agree exactly with the declared grant.
   const matrix = defaultGrantMatrix();
   describe.each(ROLES.map((r) => r.key))("%s", (roleKey) => {
     const ctx = ctxFor(roleKey);

@@ -20,6 +20,8 @@ const SENSITIVE_KEYS = new Set([
   "bankAccount",
   "bankAccountEnc",
   "medical",
+  // Phase 7A (O8): driving-licence numbers are personal data — never audited in clear.
+  "licenceNo",
 ]);
 
 export function redact(value: unknown): unknown {

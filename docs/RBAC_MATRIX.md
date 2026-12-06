@@ -6,7 +6,7 @@
 
 Legend: ✓ = all records · A = assigned records only · S = own record only · C = linked children only · blank = denied
 
-Roles: 13 · Permissions: 89
+Roles: 13 · Permissions: 94
 
 | Permission | SUPER_ADMIN | SCHOOL_ADMIN | PRINCIPAL | VICE_PRINCIPAL | ACCOUNTANT | HR_MANAGER | ADMISSION_OFFICER | TEACHER | CLASS_TEACHER | TRANSPORT_MANAGER | LIBRARIAN | PARENT | STUDENT |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
@@ -42,6 +42,7 @@ Roles: 13 · Permissions: 89
 | `document.generate` — Generate school documents | ✓ | ✓ |  |  |  |  | ✓ |  |  |  |  |  |  |
 | `document.revoke` — Revoke issued documents (they then fail public verification) | ✓ |  | ✓ |  |  |  |  |  |  |  |  |  |  |
 | `certificate.issue` — Issue certificates | ✓ |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
+| `certificate.prepare` — Prepare certificate drafts | ✓ | ✓ |  |  |  |  | ✓ |  |  |  |  |  |  |
 | `employee.read` — View employee records | ✓ | ✓ | ✓ | ✓ | S | ✓ | S | S | S | S | ✓ |  |  |
 | `employee.manage` — Create and edit employees | ✓ | ✓ |  |  |  | ✓ |  |  |  |  |  |  |  |
 | `employee.sensitive.read` — View employee PAN/bank details | ✓ |  |  |  |  | ✓ |  |  |  |  |  |  |  |
@@ -86,9 +87,13 @@ Roles: 13 · Permissions: 89
 | `library.manage` — Manage library catalogue | ✓ |  |  |  |  |  |  |  |  |  | ✓ |  |  |
 | `library.issue` — Issue and return books | ✓ |  |  |  |  |  |  |  |  |  | ✓ |  |  |
 | `inventory.read` — View inventory | ✓ | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
-| `inventory.manage` — Manage inventory | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
+| `inventory.manage` — Manage inventory | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
+| `inventory.approve` — Approve asset disposals | ✓ |  | ✓ |  |  |  |  |  |  |  |  |  |  |
+| `schooldoc.read` — View school records (affiliation, NOCs, safety certificates) | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |
+| `schooldoc.manage` — Manage school records, including confidential ones | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
+| `event.manage` — Manage internal events and duty rosters | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |
 | `import.run` — Run data imports | ✓ | ✓ |  |  |  |  |  |  |  |  |  |  |  |
-| `export.run` — Run data exports | ✓ | ✓ |  |  | ✓ | ✓ |  |  |  |  |  |  |  |
+| `export.run` — Run data exports | ✓ | ✓ |  |  | ✓ | ✓ |  |  |  | ✓ |  |  |  |
 | `chatbot.manage` — Manage chatbot knowledge and settings | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
 | `chatbot.analytics` — View chatbot analytics | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
 | `notice.read` — View notices | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | C | S |
@@ -104,16 +109,16 @@ Roles: 13 · Permissions: 89
 
 | Role | Permissions granted |
 |---|--:|
-| Super Admin (`SUPER_ADMIN`) | 89 |
-| School Admin (`SCHOOL_ADMIN`) | 47 |
-| Principal (`PRINCIPAL`) | 38 |
+| Super Admin (`SUPER_ADMIN`) | 94 |
+| School Admin (`SCHOOL_ADMIN`) | 52 |
+| Principal (`PRINCIPAL`) | 41 |
 | Vice Principal (`VICE_PRINCIPAL`) | 25 |
 | Accountant (`ACCOUNTANT`) | 18 |
 | HR Manager (`HR_MANAGER`) | 15 |
-| Admission Officer (`ADMISSION_OFFICER`) | 19 |
+| Admission Officer (`ADMISSION_OFFICER`) | 20 |
 | Teacher (`TEACHER`) | 15 |
 | Class Teacher (`CLASS_TEACHER`) | 19 |
-| Transport Manager (`TRANSPORT_MANAGER`) | 10 |
+| Transport Manager (`TRANSPORT_MANAGER`) | 11 |
 | Librarian (`LIBRARIAN`) | 10 |
 | Parent (`PARENT`) | 8 |
 | Student (`STUDENT`) | 7 |

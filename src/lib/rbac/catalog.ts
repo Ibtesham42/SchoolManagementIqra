@@ -42,6 +42,8 @@ export const PERMISSIONS = {
   "document.generate": "Generate school documents",
   "document.revoke": "Revoke issued documents (they then fail public verification)",
   "certificate.issue": "Issue certificates",
+  // Phase 7 (O20, O34): certificates are prepared by the office and issued by the Principal / VP (TC: maker-checker).
+  "certificate.prepare": "Prepare certificate drafts",
   // HR
   "employee.read": "View employee records",
   "employee.manage": "Create and edit employees",
@@ -99,6 +101,13 @@ export const PERMISSIONS = {
   "library.issue": "Issue and return books",
   "inventory.read": "View inventory",
   "inventory.manage": "Manage inventory",
+  // Phase 7 (O18, O34): asset disposal is maker-checker — the approver never decides their own proposal.
+  "inventory.approve": "Approve asset disposals",
+  // Phase 7 (O27, O34): the institutional records register; confidential rows need schooldoc.manage.
+  "schooldoc.read": "View school records (affiliation, NOCs, safety certificates)",
+  "schooldoc.manage": "Manage school records, including confidential ones",
+  // Phase 7 (O28, O34): staff-only internal events and duty rosters.
+  "event.manage": "Manage internal events and duty rosters",
   // Import/export
   "import.run": "Run data imports",
   "export.run": "Run data exports",
@@ -219,6 +228,9 @@ export const ROLES: RoleDefinition[] = [
       "import.run", "export.run", "notice.read", "notification.send",
       // Phase 6 (P16, P22): portal accounts and notices.
       "portal.account.manage", "notice.manage",
+      // Phase 7 (O20, O27, O28, O35 — approved 2026-11-26): prepares certificates, keeps the records register,
+      // plans internal events and manages inventory.
+      "certificate.prepare", "schooldoc.read", "schooldoc.manage", "event.manage", "inventory.manage",
     ],
   },
   {
@@ -239,6 +251,8 @@ export const ROLES: RoleDefinition[] = [
       "fee.concession.approve", "fee.refund",
       // Phase 6 (P22): notices to the whole school, a class or a section.
       "notice.manage",
+      // Phase 7 (O18, O27, O28): approves asset disposals; reads the records register; plans internal events.
+      "inventory.approve", "schooldoc.read", "event.manage",
     ],
   },
   {
@@ -284,6 +298,8 @@ export const ROLES: RoleDefinition[] = [
       "academic.read",
       // Prepares and submits applications with their documents; never approves them (D2, maker-checker).
       "student.document.manage",
+      // Phase 7 (O20): prepares certificate drafts; never issues them.
+      "certificate.prepare",
       ...MY_PROFILE,
       ...MY_ATTENDANCE,
     ],
@@ -303,6 +319,8 @@ export const ROLES: RoleDefinition[] = [
     description: "Vehicles, routes, stops and student allocation.",
     grants: [
       "transport.read", "transport.manage", "transport.assign", ["student.read", "ASSIGNED"],
+      // Phase 7 (O33): transport CSVs. Unlocks no other export (no employee.read ALL / admission.read — export gate test).
+      "export.run",
       "leave.request", ["salary.self.read", "SELF"], "notice.read", ...MY_PROFILE, ...MY_ATTENDANCE,
     ],
   },

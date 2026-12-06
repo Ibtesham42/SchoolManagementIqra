@@ -133,6 +133,11 @@ Note: a user may hold several roles (e.g. Teacher + Class Teacher); grants union
 - Portal reads go through `lib/rbac/portal-scope.portalCanSee` (ADR-044). Portal accounts are exclusive (ADR-045).
 - Anti-escalation: assigning the Parent role through the generic user editor now also needs `homework.read`; portal accounts are provisioned through `portal.account.manage` (6A-M3), never `/erp/users`.
 
+### Phase 7 (O20, O27, O28, O33–O35; owner 2026-11-26)
+- **Catalog 94 / 13 / 335** (from 89 / 13 / 320), changed in code with 7A-M1 for the whole of Phase 7 (PHASE_7_PLAN.md §4): new `certificate.prepare` (School Admin, Admission Officer), `inventory.approve` (Principal), `schooldoc.read` (School Admin, Principal), `schooldoc.manage` (School Admin), `event.manage` (School Admin, Principal); School Admin also gets `inventory.manage`, Transport Manager gets `export.run` (O33). Super Admin gets the new permissions automatically. **Not yet synced** to development or Test (KI-062 procedure, needs owner approval).
+- Every Phase 7 write is honoured at ALL only; `ALLOWED_SCOPES` is unchanged until 7G.
+- **Transport (7A-M2):** `transport.read` / `.manage` / `.assign` count only at ALL; portal accounts never pass (`transport.policy.ts`). Driver licence numbers are shown in full only with `transport.manage`, masked otherwise; licence scans are readable only with `transport.manage`. Transport settings (`features.transport`) may be changed with `transport.manage` (ALL) or `settings.manage` (`canEditTransportSettings`).
+
 ### Fees (Phase 5, decisions FC6, FC13, FC17; owner 2026-11-20)
 - **Catalog 86 / 13 / 312:** new `fee.concession.approve` — Principal (+ Super Admin). Principal also gets `fee.refund`. **Synced to development and Test 2026-11-20** (owner-approved; dry run, one guarded transaction each, 309 → 312, all 13 roles exact).
 - **Maker-checker:** concessions are proposed with `fee.concession.manage` (Accountant) and approved with `fee.concession.approve`; approver ≠ proposer, Super Admin included. Receipt cancellation (`fee.refund`) is refused for the person who collected that payment. Role-level invariants in `tests/unit/rbac-matrix.test.ts`.

@@ -154,16 +154,19 @@ Online payments (PENDING payments, gateway columns, PaymentGatewayEvent U(gatewa
 
 ## 9. Transport
 
+**Phase 7A — migration `20261130000000_phase7a_transport` (DRAFT — awaiting the owner's SQL approval; not applied anywhere).** Design: PHASE_7_PLAN.md §5 migration E, O2–O10, O36, O37, ADR-049. Offline diff + hand edits: one transaction, `lock_timeout`, 28 CHECKs. Expand-only: seven enums and seven new tables; no existing table changes. Vehicle service / fuel logs and coordinates are out of scope (O36).
+
 | Model | Key fields | Constraints |
 |---|---|---|
-| TransportVehicle (SD) | vehicleNo, model, capacity, insuranceNo/expiry, fitnessExpiry, permitNo/expiry, pucExpiry, status | U(vehicleNo) |
-| VehicleDocument | vehicleId, type, fileId, expiresOn? | IX(expiresOn) |
-| Driver (SD) | role (DRIVER/CONDUCTOR/ATTENDANT), employeeId?, name, phone, licenseNo?, licenseExpiry? | U(licenseNo) partial |
-| TransportRoute | code, name, vehicleId?, driverId?, conductorId?, academicSessionId | U(session, code) |
-| TransportStop | routeId, name, sequence, pickupTime, dropTime, lat?, lng?, monthlyFee | U(routeId, sequence) |
-| StudentTransport | studentId, academicSessionId, routeId, stopId, startDate, endDate? | IX(routeId); partial U(studentId, session) where endDate null |
-| VehicleMaintenance | vehicleId, date, type, description, cost, odometer, vendorId? | IX(vehicleId) |
-| FuelRecord | vehicleId, date, litres Decimal(8,2), cost, odometer | IX(vehicleId, date) |
+| TransportVehicle (SD) | registrationNo (canonical: A–Z / 0–9, 4–15), label, kind (BUS/MINIBUS/VAN/CAR/OTHER), seatingCapacity (1–100), ownership (OWNED/CONTRACTED), contractorName?, status (ACTIVE/OUT_OF_SERVICE/RETIRED), version | partial U(registrationNo) WHERE deletedAt IS NULL; contractor only when CONTRACTED |
+| VehicleDocument | vehicleId, type (RC/INSURANCE/FITNESS/PERMIT/PUC/ROAD_TAX/OTHER), label? (required for OTHER), number?, issuedOn, expiresOn?, fileId → StoredFile (PRIVATE, RESTRICT), createdById?, supersededAt?, deletedAt? | partial U(vehicleId, type) WHERE current AND type ≠ OTHER; partial IX(expiresOn) WHERE current; expiry ≥ issue |
+| TransportCrew | role (DRIVER/CONDUCTOR/ATTENDANT), employeeId? (U) XOR externalName, externalPhone? (10 digits), agency?, licenceNo? (canonical 6–20), licenceExpiresOn?, licenceFileId? (U), isActive | identity XOR; phone / agency only for external; DRIVER ⇒ licence + expiry; partial U(licenceNo) WHERE active; partial IX(licenceExpiresOn) WHERE active. Licence number masked except for `transport.manage`, never audited (O8) |
+| TransportFareSlab | academicSessionId, name, nameKey, amount (per installment), oneWayAmount?, isActive | U(session, nameKey); U(id, session); amounts ≥ 0 (O3) |
+| TransportRoute | academicSessionId, code, name, vehicleId?, driverCrewId?, attendantCrewId?, seatCap? (1–100; ≤ vehicle seats — service), isActive | U(session, code); U(id, session) |
+| TransportStop | routeId + session → route, name, sequence (≥ 1), pickupTime?, dropTime?, fareSlabId + session → slab, isActive | U(routeId, sequence) (reorder: two-phase update in one transaction); U(id, routeId) |
+| StudentTransport | studentId + session → StudentEnrollment, routeId + session → route, (stopId, routeId) → stop, mode (BOTH/PICKUP/DROP), startOn, endOn?, status (LIVE/ENDED), endedReason?, created / ended by + endedAt, version | **partial U(studentId, session) WHERE LIVE**; IX(routeId, status); end ≥ start; ENDED ⇔ endOn and endedAt |
+
+TRANSPORT fee charges use the existing `student_fee_charge` (source TRANSPORT, sourceRef = allocation id) — written only by the fees-owned sync (ADR-049). Settings: `school_setting.features.transport` (`mandatoryDocTypes`, `alertDays` default 30 / 7 / 0) — JSON, no migration.
 
 ## 10. Examinations
 

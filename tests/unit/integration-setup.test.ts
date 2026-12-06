@@ -38,10 +38,10 @@ describe("integration-only timeouts", () => {
 });
 
 describe("catalog setup via the transactional seed core", () => {
-  it("expects exactly the catalog the seed core plans: 89 permissions, 13 roles, 320 grants", () => {
+  it("expects exactly the catalog the seed core plans: 94 permissions, 13 roles, 335 grants", () => {
     const plan = planSeed();
-    expect(CATALOG_COUNTS).toEqual({ permissions: 89, roles: 13, grants: 320 });
-    expect([plan.permissions.length, plan.roles.length, plan.totalGrants]).toEqual([89, 13, 320]);
+    expect(CATALOG_COUNTS).toEqual({ permissions: 94, roles: 13, grants: 335 });
+    expect([plan.permissions.length, plan.roles.length, plan.totalGrants]).toEqual([94, 13, 335]);
   });
   it("is catalog-only: no Super Admin, no user, and every catalog role verified exactly", () => {
     const src = read("../integration/catalog-setup.ts");

@@ -13,7 +13,7 @@ import { lockLeaveCalendar } from "@/modules/hr/leave.tx";
 import { audit } from "@/lib/audit";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
-import { authorize, authorizeAny, hasPermission, type AuthContext } from "@/lib/rbac/authorize";
+import { authorize, authorizeAny, hasPermission, scopeFor, type AuthContext } from "@/lib/rbac/authorize";
 import type { Prisma } from "@/generated/prisma/client";
 import {
   discardUpload,
@@ -27,7 +27,7 @@ import type {
   PortalPaymentSettingsInput,
   SchoolProfileInput,
 } from "./settings.schemas";
-import { portalSettingsSchema, readPortalSettings } from "./settings.schemas";
+import { portalSettingsSchema, readPortalSettings, readTransportSettings, transportSettingsSchema, type TransportSettings, type TransportSettingsFormInput } from "./settings.schemas";
 import {
   assertCanBeCurrent,
   assertEditable,
@@ -786,4 +786,36 @@ export async function readPortalSettingsTx(tx: Tx) {
   await tx.$queryRaw`SELECT id FROM school_setting WHERE id = ${SETTINGS_ID} FOR SHARE`;
   const row = await tx.schoolSetting.findUnique({ where: { id: SETTINGS_ID }, select: { features: true } });
   return readPortalSettings(row?.features);
+}
+
+// ───────────────────────────── Phase 7A: transport block (features.transport) ─────────────────────────────
+
+/** The transport block (mandatory document types, alert days). No authorization: callers have authorized their read. */
+export async function readTransportSettingsTx(tx: Tx | typeof prisma): Promise<TransportSettings> {
+  const row = await tx.schoolSetting.findUnique({ where: { id: SETTINGS_ID }, select: { features: true } });
+  return readTransportSettings(row?.features);
+}
+
+/**
+ * Who may change `features.transport` (non-sensitive configuration, audited): `transport.manage` at ALL (the transport
+ * manager owns it) or `settings.manage` (School Admin / Super Admin own every settings block). Never a portal account.
+ */
+export function canEditTransportSettings(ctx: AuthContext): boolean {
+  if (ctx.portal) return false;
+  return (hasPermission(ctx, "transport.manage") && scopeFor(ctx, "transport.manage") === "ALL") || hasPermission(ctx, "settings.manage");
+}
+
+/** Saves `features.transport` (other keys kept). See canEditTransportSettings. */
+export async function updateTransportSettings(ctx: AuthContext, input: TransportSettingsFormInput) {
+  if (!canEditTransportSettings(ctx)) throw new ForbiddenError();
+  await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM school_setting WHERE id = ${SETTINGS_ID} FOR UPDATE`;
+    if (locked.length === 0) throw new ConflictError("Save the school profile before changing transport settings.");
+    const row = await tx.schoolSetting.findUniqueOrThrow({ where: { id: SETTINGS_ID }, select: { features: true } });
+    const features = row.features && typeof row.features === "object" && !Array.isArray(row.features) ? (row.features as Record<string, unknown>) : {};
+    const before = readTransportSettings(features);
+    const next = transportSettingsSchema.parse({ mandatoryDocTypes: input.mandatoryDocTypes, alertDays: input.alertDays });
+    await tx.schoolSetting.update({ where: { id: SETTINGS_ID }, data: { features: { ...features, transport: next } as Prisma.InputJsonValue } });
+    await audit(tx, actorOf(ctx), { action: "settings.transport_update", entityType: "SchoolSetting", entityId: SETTINGS_ID, before, after: next });
+  });
 }

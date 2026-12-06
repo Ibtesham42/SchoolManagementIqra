@@ -120,6 +120,9 @@ model User {
   // Phase 6C-M3 payment claims (SetNull)
   claimsSubmitted        FeePaymentClaim[]   @relation("ClaimSubmittedBy")
   claimsDecided          FeePaymentClaim[]   @relation("ClaimDecidedBy")
+  vehicleDocumentsAdded  VehicleDocument[]   @relation("VehicleDocumentAddedBy")
+  transportAllocated     StudentTransport[]  @relation("TransportAllocatedBy")
+  transportEnded         StudentTransport[]  @relation("TransportEndedBy")
 
   @@index([isActive])
   @@map("user")
@@ -304,6 +307,8 @@ model AcademicSession {
   lateFeeRules       LateFeeRule[]
   // Phase 6C
   notices            Notice[]
+  transportFareSlabs TransportFareSlab[]
+  transportRoutes    TransportRoute[]
 
   @@map("academic_session")
 }
@@ -444,6 +449,8 @@ model StoredFile {
   studentDocument   StudentDocument?   @relation("StudentDocumentFile")
   employeeDocument  EmployeeDocument?  @relation("EmployeeDocumentFile")
   noticeAttachment  Notice?            @relation("NoticeAttachment")
+  vehicleDocument   VehicleDocument?   @relation("VehicleDocumentFile")
+  crewLicence       TransportCrew?     @relation("CrewLicenceFile")
 
   @@index([sha256])
   @@index([visibility])
@@ -895,6 +902,7 @@ model StudentEnrollment {
   feeConcessions StudentConcession[]
   feeCharges     StudentFeeCharge[]
   feeInvoices    FeeInvoice[]
+  transportAllocations StudentTransport[]
 
   @@unique([studentId, academicSessionId])
   /// Phase 4A: target of composite FKs (student subjects and attendance stay in the enrollment's session).
@@ -1106,6 +1114,7 @@ model Employee {
   payrollSlips       PayrollSlip[]
   teacherAllocations TeacherAllocation[]
   timetableSlots     TimetableSlot[]
+  transportCrew TransportCrew?
 
   @@index([fullNameNormalized])
   @@index([staffType, employmentStatus])
@@ -2667,4 +2676,252 @@ model FeePaymentClaim {
   @@index([status, createdAt])
   @@index([studentId, createdAt])
   @@map("fee_payment_claim")
+}
+
+// ─── Phase 7A — transport (PHASE_7_PLAN.md §5 migration E; O2–O10, O36, O37; ADR-049) ───────────────────────────
+
+enum VehicleKind {
+  BUS
+  MINIBUS
+  VAN
+  CAR
+  OTHER
+}
+
+enum VehicleOwnership {
+  OWNED
+  CONTRACTED
+}
+
+enum VehicleStatus {
+  ACTIVE
+  OUT_OF_SERVICE
+  RETIRED
+}
+
+enum VehicleDocumentType {
+  RC
+  INSURANCE
+  FITNESS
+  PERMIT
+  PUC
+  ROAD_TAX
+  OTHER
+}
+
+enum TransportCrewRole {
+  DRIVER
+  CONDUCTOR
+  ATTENDANT
+}
+
+enum TransportMode {
+  BOTH
+  PICKUP
+  DROP
+}
+
+enum TransportAllocationStatus {
+  LIVE
+  ENDED
+}
+
+/// A school bus / van. Not session-scoped (a vehicle outlives sessions). Soft delete; RETIRED keeps history.
+model TransportVehicle {
+  id              String           @id @default(cuid(2))
+  /// Canonical: upper case, letters and digits only (transport-rules canonicalRegistration). CHECK in the migration.
+  registrationNo  String           @map("registration_no") @db.VarChar(15)
+  label           String           @db.VarChar(40)
+  kind            VehicleKind
+  /// CHECK 1–100. A route's seat limit is this number or a lower route cap (O6).
+  seatingCapacity Int              @map("seating_capacity") @db.SmallInt
+  ownership       VehicleOwnership
+  /// Only for CONTRACTED vehicles (CHECK).
+  contractorName  String?          @map("contractor_name") @db.VarChar(120)
+  status          VehicleStatus    @default(ACTIVE)
+  /// Optimistic-concurrency token: every update must match and increment it.
+  version         Int              @default(1)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt       DateTime?        @map("deleted_at") @db.Timestamptz(3)
+
+  documents VehicleDocument[]
+  routes    TransportRoute[]
+
+  /// One live vehicle per registration number. Partial unique index (migration E; partialIndexes preview).
+  @@unique([registrationNo], map: "transport_vehicle_live_reg_key", where: raw("deleted_at IS NULL"))
+  @@index([status])
+  @@map("transport_vehicle")
+}
+
+/// RC, insurance, fitness, permit, PUC, road tax … (O7). One CURRENT document per type (OTHER may repeat); a new
+/// upload supersedes the current one (history kept). The file is PRIVATE (purpose transport.vehicle_document).
+model VehicleDocument {
+  id           String              @id @default(cuid(2))
+  vehicleId    String              @map("vehicle_id")
+  type         VehicleDocumentType
+  /// Required for OTHER (CHECK).
+  label        String?             @db.VarChar(60)
+  number       String?             @db.VarChar(40)
+  issuedOn     DateTime            @map("issued_on") @db.Date
+  expiresOn    DateTime?           @map("expires_on") @db.Date
+  fileId       String              @unique @map("file_id")
+  createdById  String?             @map("created_by_id")
+  supersededAt DateTime?           @map("superseded_at") @db.Timestamptz(3)
+  version      Int                 @default(1)
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt    DateTime?           @map("deleted_at") @db.Timestamptz(3)
+
+  vehicle   TransportVehicle @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  file      StoredFile       @relation("VehicleDocumentFile", fields: [fileId], references: [id], onDelete: Restrict)
+  createdBy User?            @relation("VehicleDocumentAddedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  /// One current document per (vehicle, type) except OTHER. Partial unique index (migration E).
+  @@unique([vehicleId, type], map: "vehicle_document_current_key", where: raw("(superseded_at IS NULL) AND (deleted_at IS NULL) AND (type <> 'OTHER'::\"VehicleDocumentType\")"))
+  /// Expiry panel / daily alerts over current documents. Partial index (migration E).
+  @@index([expiresOn], map: "vehicle_document_current_expiry_idx", where: raw("(superseded_at IS NULL) AND (deleted_at IS NULL)"))
+  @@index([vehicleId])
+  @@map("vehicle_document")
+}
+
+/// Driver / conductor / attendant (O8): an Employee (NON_TEACHING, ACTIVE — service) or an external person from an
+/// agency. Drivers carry a licence number + expiry (personal data: masked except for transport.manage, never audited).
+model TransportCrew {
+  id               String            @id @default(cuid(2))
+  role             TransportCrewRole
+  employeeId       String?           @unique @map("employee_id")
+  externalName     String?           @map("external_name") @db.VarChar(120)
+  /// The agency-provided phone of an external person (10 digits). Employees use their work phone (HR directory tier).
+  externalPhone    String?           @map("external_phone") @db.VarChar(10)
+  agency           String?           @db.VarChar(120)
+  /// Canonical: upper case, letters and digits only (transport-rules canonicalLicence).
+  licenceNo        String?           @map("licence_no") @db.VarChar(20)
+  licenceExpiresOn DateTime?         @map("licence_expires_on") @db.Date
+  licenceFileId    String?           @unique @map("licence_file_id")
+  isActive         Boolean           @default(true) @map("is_active")
+  version          Int               @default(1)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  employee        Employee?        @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  licenceFile     StoredFile?      @relation("CrewLicenceFile", fields: [licenceFileId], references: [id], onDelete: Restrict)
+  routesDriven    TransportRoute[] @relation("RouteDriver")
+  routesAttended  TransportRoute[] @relation("RouteAttendant")
+
+  /// One active crew member per licence number. Partial unique index (migration E).
+  @@unique([licenceNo], map: "transport_crew_active_licence_key", where: raw("(licence_no IS NOT NULL) AND is_active"))
+  /// Licence-expiry panel / daily alerts. Partial index (migration E).
+  @@index([licenceExpiresOn], map: "transport_crew_licence_expiry_idx", where: raw("is_active"))
+  @@map("transport_crew")
+}
+
+/// Fare zone per session (O3): `amount` per installment for BOTH ways; `oneWayAmount` for PICKUP / DROP (null = same).
+model TransportFareSlab {
+  id                String   @id @default(cuid(2))
+  academicSessionId String   @map("academic_session_id")
+  name              String   @db.VarChar(60)
+  /// Lower-cased, whitespace-collapsed name: one slab per name per session.
+  nameKey           String   @map("name_key") @db.VarChar(60)
+  amount            Decimal  @db.Decimal(12, 2)
+  oneWayAmount      Decimal? @map("one_way_amount") @db.Decimal(12, 2)
+  isActive          Boolean  @default(true) @map("is_active")
+  version           Int      @default(1)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  academicSession AcademicSession @relation(fields: [academicSessionId], references: [id], onDelete: Restrict)
+  stops           TransportStop[]
+
+  @@unique([academicSessionId, nameKey])
+  @@unique([id, academicSessionId], map: "transport_fare_slab_id_session_key")
+  @@map("transport_fare_slab")
+}
+
+/// A route of one session (O10: the next session gets its own routes; rollover matches them by code).
+model TransportRoute {
+  id                String   @id @default(cuid(2))
+  academicSessionId String   @map("academic_session_id")
+  code              String   @db.VarChar(20)
+  name              String   @db.VarChar(80)
+  vehicleId         String?  @map("vehicle_id")
+  driverCrewId      String?  @map("driver_crew_id")
+  attendantCrewId   String?  @map("attendant_crew_id")
+  /// A lower seat limit than the vehicle's (never higher — service, cross-table). CHECK ≥ 1.
+  seatCap           Int?     @map("seat_cap") @db.SmallInt
+  isActive          Boolean  @default(true) @map("is_active")
+  version           Int      @default(1)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  academicSession AcademicSession    @relation(fields: [academicSessionId], references: [id], onDelete: Restrict)
+  vehicle         TransportVehicle?  @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+  driver          TransportCrew?     @relation("RouteDriver", fields: [driverCrewId], references: [id], onDelete: Restrict)
+  attendant       TransportCrew?     @relation("RouteAttendant", fields: [attendantCrewId], references: [id], onDelete: Restrict)
+  stops           TransportStop[]
+  allocations     StudentTransport[]
+
+  @@unique([academicSessionId, code])
+  @@unique([id, academicSessionId], map: "transport_route_id_session_key")
+  @@index([vehicleId])
+  @@map("transport_route")
+}
+
+/// A stop on a route, in `sequence` order, pointing at a fare slab of the same session. No coordinates (O36).
+model TransportStop {
+  id                String    @id @default(cuid(2))
+  routeId           String    @map("route_id")
+  academicSessionId String    @map("academic_session_id")
+  name              String    @db.VarChar(80)
+  /// 1-based order on the route, unique per route (reorder = two-phase update in one transaction — service).
+  sequence          Int       @db.SmallInt
+  pickupTime        DateTime? @map("pickup_time") @db.Time(0)
+  dropTime          DateTime? @map("drop_time") @db.Time(0)
+  fareSlabId        String    @map("fare_slab_id")
+  isActive          Boolean   @default(true) @map("is_active")
+  version           Int       @default(1)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  route       TransportRoute     @relation(fields: [routeId, academicSessionId], references: [id, academicSessionId], onDelete: Restrict)
+  fareSlab    TransportFareSlab  @relation(fields: [fareSlabId, academicSessionId], references: [id, academicSessionId], onDelete: Restrict)
+  allocations StudentTransport[]
+
+  @@unique([routeId, sequence])
+  @@unique([id, routeId], map: "transport_stop_id_route_key")
+  @@index([fareSlabId])
+  @@map("transport_stop")
+}
+
+/// A student's transport for one session (O9): one LIVE allocation per student per session; a stop / route change =
+/// end + new allocation (O4, history kept). Its TRANSPORT fee charges carry sourceRef = this id (ADR-049).
+model StudentTransport {
+  id                String                    @id @default(cuid(2))
+  studentId         String                    @map("student_id")
+  academicSessionId String                    @map("academic_session_id")
+  routeId           String                    @map("route_id")
+  stopId            String                    @map("stop_id")
+  mode              TransportMode
+  startOn           DateTime                  @map("start_on") @db.Date
+  endOn             DateTime?                 @map("end_on") @db.Date
+  status            TransportAllocationStatus @default(LIVE)
+  endedReason       String?                   @map("ended_reason") @db.VarChar(200)
+  createdById       String?                   @map("created_by_id")
+  endedById         String?                   @map("ended_by_id")
+  endedAt           DateTime?                 @map("ended_at") @db.Timestamptz(3)
+  version           Int                       @default(1)
+  createdAt         DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  enrollment StudentEnrollment @relation(fields: [studentId, academicSessionId], references: [studentId, academicSessionId], onDelete: Restrict)
+  route      TransportRoute    @relation(fields: [routeId, academicSessionId], references: [id, academicSessionId], onDelete: Restrict)
+  stop       TransportStop     @relation(fields: [stopId, routeId], references: [id, routeId], onDelete: Restrict)
+  createdBy  User?             @relation("TransportAllocatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  endedBy    User?             @relation("TransportEndedBy", fields: [endedById], references: [id], onDelete: SetNull)
+
+  /// One LIVE allocation per student per session. Partial unique index (migration E).
+  @@unique([studentId, academicSessionId], map: "student_transport_live_key", where: raw("status = 'LIVE'::\"TransportAllocationStatus\""))
+  @@index([routeId, status])
+  @@index([studentId])
+  @@map("student_transport")
 }

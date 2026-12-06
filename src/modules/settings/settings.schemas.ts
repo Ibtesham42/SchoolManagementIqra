@@ -152,3 +152,42 @@ export const portalPaymentSettingsSchema = z
     if (v.vpa !== "" && !UPI_VPA_RE.test(v.vpa)) ctx.addIssue({ code: "custom", path: ["vpa"], message: "Enter a UPI ID like school@bank." });
   });
 export type PortalPaymentSettingsInput = z.infer<typeof portalPaymentSettingsSchema>;
+
+/**
+ * Phase 7A (PHASE_7_PLAN.md §2.5, §5; O7): the transport block of `school_setting.features` (JSON, no migration).
+ * Read through `readTransportSettings`: a missing or invalid block means the defaults — no document type marked
+ * mandatory (the school decides which, O7) and alerts at 30 / 7 / 0 days before expiry (a product default, editable).
+ */
+export const VEHICLE_DOCUMENT_TYPES = ["RC", "INSURANCE", "FITNESS", "PERMIT", "PUC", "ROAD_TAX", "OTHER"] as const;
+export const transportSettingsSchema = z
+  .object({
+    mandatoryDocTypes: z.array(z.enum(VEHICLE_DOCUMENT_TYPES).exclude(["OTHER"])).max(6).default([]),
+    alertDays: z
+      .array(z.number().int().min(0).max(120))
+      .min(1)
+      .max(4)
+      .refine((a) => new Set(a).size === a.length, "Each number of days once.")
+      .default([30, 7, 0]),
+  })
+  .strict();
+export type TransportSettings = z.infer<typeof transportSettingsSchema>;
+
+export function readTransportSettings(features: unknown): TransportSettings {
+  const block = features && typeof features === "object" ? (features as Record<string, unknown>).transport : undefined;
+  const parsed = transportSettingsSchema.safeParse(block ?? {});
+  return parsed.success ? parsed.data : transportSettingsSchema.parse({});
+}
+
+/** Phase 7A (O7): the transport settings form — mandatory document types and alert days ("30, 7, 0"). `.strict()`. */
+export const transportSettingsFormSchema = z
+  .object({
+    mandatoryDocTypes: z.array(z.enum(VEHICLE_DOCUMENT_TYPES).exclude(["OTHER"])).max(6),
+    alertDays: z
+      .string()
+      .transform((v) => v.split(/[,\s]+/).filter(Boolean))
+      .pipe(z.array(z.string().regex(/^\d{1,3}$/, "Use whole numbers of days, e.g. 30, 7, 0.")).min(1, "Enter at least one number of days.").max(4, "At most 4 alert points."))
+      .transform((a) => [...new Set(a.map(Number))].sort((x, y) => y - x))
+      .refine((a) => a.every((n) => n <= 120), "At most 120 days."),
+  })
+  .strict();
+export type TransportSettingsFormInput = z.infer<typeof transportSettingsFormSchema>;

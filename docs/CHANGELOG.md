@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Added (Phase 7A — transport, in progress on a feature branch; not released)
+- **Transport** (new menu item for staff who hold a transport permission): a list of the school's vehicles with their registration, seats and ownership; each vehicle's documents (RC, insurance, fitness, permit, pollution certificate, road tax, others) with their validity, where a new upload replaces the current one and keeps the old one in a history; drivers, conductors and attendants (a staff member or a person from an agency) with the driving licence and its expiry; an overview listing documents and licences that are expired or expire soon, and required documents that are missing (warnings only); and settings for which documents are required and how many days ahead to warn. Licence numbers are shown in full, and licence scans can be opened, only by transport managers.
+
 ### Security
 - Database target checks (seed, integration tests, e2e) now also refuse a connection string whose query parameters would send it to a different server; e2e cleanup removes only records the tests provably created.
 

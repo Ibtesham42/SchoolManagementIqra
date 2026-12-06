@@ -61,6 +61,16 @@ export const NOTICE_UPLOAD_MESSAGES: Record<UploadCode, string> = {
   closed: "This notice was changed by someone else, or it is already published. Reload the page and try again.",
 };
 
+/** Phase 7A-M2 vehicle documents and licence scans — transport wording, never text from the URL. */
+export const TRANSPORT_UPLOAD_MESSAGES: Record<UploadCode, string> = {
+  ...HOMEWORK_UPLOAD_MESSAGES,
+  ok: "Document saved.",
+  invalid: "The upload couldn't be accepted. Check the document type and dates, then choose a PDF, JPEG or PNG file.",
+  forbidden: "You don't have permission to manage transport documents, or the request didn't come from this site.",
+  not_found: "That vehicle or crew member wasn't found.",
+  closed: "This record was changed by someone else. Reload the page and try again.",
+};
+
 export function isUploadCode(v: unknown): v is UploadCode {
   return typeof v === "string" && Object.hasOwn(UPLOAD_MESSAGES, v);
 }

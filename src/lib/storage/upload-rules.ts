@@ -126,6 +126,28 @@ export const UPLOAD_RULES = {
     ownerType: "Notice",
     description: "Notice attachment (PDF, JPEG or PNG, up to 10 MB)",
   },
+  // Phase 7A-M2 (O7): RC, insurance, fitness, permit, PUC, road tax… (owner = the VehicleDocument row). Uploaded only
+  // through the dedicated route; read by transport readers AFTER the transport service's own ALL-scope check.
+  "transport.vehicle_document": {
+    allowed: ["application/pdf", "image/jpeg", "image/png"],
+    maxBytes: DOCUMENT_MAX_BYTES,
+    visibility: "PRIVATE",
+    uploadPermission: "transport.manage",
+    readPermission: "transport.read",
+    ownerType: "VehicleDocument",
+    description: "Vehicle document (PDF, JPEG or PNG, up to 10 MB)",
+  },
+  // Phase 7A-M2 (O8): a driver's licence scan (owner = the TransportCrew row). Personal data: only transport.manage
+  // reads it (the licence number itself is masked for everyone else).
+  "transport.crew_licence": {
+    allowed: ["application/pdf", "image/jpeg", "image/png"],
+    maxBytes: DOCUMENT_MAX_BYTES,
+    visibility: "PRIVATE",
+    uploadPermission: "transport.manage",
+    readPermission: "transport.manage",
+    ownerType: "TransportCrew",
+    description: "Driving licence scan (PDF, JPEG or PNG, up to 10 MB)",
+  },
 } as const satisfies Record<string, UploadRule>;
 
 /** Purposes recorded for files that predate purposes (migration 20261109000000): Super Admin only. */

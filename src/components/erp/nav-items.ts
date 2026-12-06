@@ -15,7 +15,8 @@ export type NavIcon =
   | "staffAttendance"
   | "payroll"
   | "fees"
-  | "notices";
+  | "notices"
+  | "transport";
 
 export interface NavItem {
   href: string;
@@ -103,6 +104,8 @@ export const NAV_ITEMS: NavItem[] = [
     anyOf: ["academic.read"],
   }, // every academic screen reads first; manage alone shows nothing
   // Phase 6C-M1 (P22): school notices — every staff role reads; notice.manage holders also write.
+  // Phase 7A: transport — every permission is honoured at ALL only (holders of manage / assign also hold read).
+  { href: "/erp/transport", label: "Transport", icon: "transport", anyOf: ["transport.read", "transport.manage", "transport.assign"], scope: { key: "transport.read", scopes: ["ALL"] } },
   { href: "/erp/notices", label: "Notices", icon: "notices", anyOf: ["notice.read", "notice.manage"] },
   { href: "/erp/users", label: "Users", icon: "users", anyOf: ["user.read"] },
   { href: "/erp/roles", label: "Roles", icon: "roles", anyOf: ["role.manage"] },

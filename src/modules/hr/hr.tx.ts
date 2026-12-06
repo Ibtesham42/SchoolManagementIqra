@@ -45,3 +45,35 @@ export async function lockAllocatableTeacher(tx: Tx, employeeId: string): Promis
     SELECT id FROM "user" WHERE employee_id = ${employeeId} AND is_active AND deleted_at IS NULL FOR SHARE`;
   if (users.length !== 1) throw refuse("This teacher has no active login linked to their staff record. Link one on the Staff page first.");
 }
+
+/** Phase 7A (O8): a transport crew member who is staff must be an ACTIVE, NON_TEACHING employee. */
+export const ELIGIBLE_TRANSPORT_CREW_EMPLOYEE = { employmentStatus: "ACTIVE" as const, staffType: "NON_TEACHING" as const, deletedAt: null };
+
+/**
+ * Locks the employee FOR SHARE (a concurrent leaving waits) and checks O8. Returns directory-tier facts only (name,
+ * code, work phone — never the personal phone). Call it before the transport locks.
+ */
+export async function lockEligibleCrewEmployee(tx: Tx, employeeId: string): Promise<{ id: string; fullName: string; employeeCode: string; workPhone: string | null }> {
+  const refuse = (message: string) => new ValidationError(message, [{ path: "employeeId", message }]);
+  const [row] = await tx.$queryRaw<{ id: string; full_name: string; employee_code: string; work_phone: string | null; staff_type: string; employment_status: string }[]>`
+    SELECT id, full_name, employee_code, work_phone, staff_type::text AS staff_type, employment_status::text AS employment_status
+    FROM employee WHERE id = ${employeeId} AND deleted_at IS NULL FOR SHARE`;
+  if (!row || row.staff_type !== ELIGIBLE_TRANSPORT_CREW_EMPLOYEE.staffType || row.employment_status !== ELIGIBLE_TRANSPORT_CREW_EMPLOYEE.employmentStatus) {
+    throw refuse("Choose a staff member whose record is active and non-teaching.");
+  }
+  return { id: row.id, fullName: row.full_name, employeeCode: row.employee_code, workPhone: row.work_phone };
+}
+
+/**
+ * Phase 7A (O8): staff a transport manager may pick as crew — ACTIVE, NON_TEACHING; directory tier only (name, code).
+ * The transport service authorizes `transport.manage` first (the Transport Manager holds no employee.read ALL).
+ */
+export async function crewEligibleEmployeesTx(tx: Tx, query: string, take = 20): Promise<{ id: string; fullName: string; employeeCode: string }[]> {
+  const q = query.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 60);
+  return tx.employee.findMany({
+    where: { ...ELIGIBLE_TRANSPORT_CREW_EMPLOYEE, ...(q ? { OR: [{ fullNameNormalized: { contains: q } }, { employeeCode: { contains: q.toUpperCase() } }] } : {}) },
+    orderBy: { fullName: "asc" },
+    take: Math.min(take, 50),
+    select: { id: true, fullName: true, employeeCode: true },
+  });
+}
