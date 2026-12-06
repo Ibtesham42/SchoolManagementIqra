@@ -10,6 +10,48 @@
 
 ## Log
 
+### 2026-12-06 — Security review of the e2e launcher: GO (0 Critical / High / Medium); 4 Low + 4 Info fixed
+- **security-auditor (read-only, static; no .env, no DB):** target validation, redaction, cleanup scope, server start/stop, setup/teardown permissions, paths to development / production. **GO**; re-check after fixes **GO**, no new issue.
+- **L1** a `?host=` / `?hostaddr=` query parameter overrides a URL's host in the pg driver, so the host-only check could be bypassed (the live identity check still refused it) → `urlRedirectProblems()` refuses them, and an `options` endpoint / project other than the allow-listed one, in **every** guard (seed, integration, e2e, e2e-on-Test).
+- **L2** a foreign server on port 3123 could be mistaken for ours → port re-checked right before start; "up" needs our server's own "Ready" line + `/login` 200 + still alive.
+- **L3** cleanup matched names only (a real `e2e-…` user or `E2E-…` session could be deleted) → provenance: fixture ids `^e2e[0-9a-f]{20}# Development Progress
+
+| Phase | Status | Verified on | Notes |
+|---|---|---|---|
+| 0 — Project Foundation | **Completed** | 2026-11-08 | Architecture, docs, free-tier decisions (ADR-001…026), Claude Code configuration |
+| 1 — Security and Core Foundation | **In Progress — Blocked** on database verification | 2026-11-08 (offline + CI) | Implemented and verified offline (unit, offline e2e, CI on Ubuntu, UI audit). Pending: Neon dev/test setup, migrations, seed, 20 integration + 33 DB e2e tests, ERP UI verification, pg_dump drill |
+| 2a — School Setup & Core Infrastructure | **In Progress** (offline work done; DB verification pending) | 2026-11-09 (offline) | Started at the owner's request before Phase 1 DB sign-off. Settings, logo, academic sessions, file storage, PDF letterhead implemented and unit-tested offline. Schema change approved and prepared as migration `20261109000000` (**not applied** — awaiting apply approval); School Admin grants added. Pending: apply migration to dev/test, DB verification (11 integration tests), browser check of settings screens |
+| 3A — HR core | **In Progress** — M1 done (migration on development + Test); M2, M3, M4a, M4b, M5 code done (offline) | 2026-11-18 (development, Test; M2 offline) | SQL approved 2026-11-18; migration `20261112000000_phase3a_hr_core`, schema, guard test, `db:check` and backup-drill support done; **applied to development and Test** 2026-11-18 (drift 0, `db:check` ✓ on both). M2: catalog 84/13/279, departments/designations, registration, directory, profile, personal/contact edits; unit ✓, integration written (blocked: KI-059 `.env` lines, KI-062 School Admin grant). Pending: M0 owner items; M3 onwards |
+| 2–10 | Pending | — | Phase numbering per docs/DEVELOPMENT_ROADMAP.md (supersedes the old 0–15 plan; earlier log entries below use the old numbers only for Phases 0–1, which are unchanged) |
+
+## Log
+
+ (cuid2 ids are 24 characters) or, for users created through the UI, an audited `user.create` by a fixture account.
+- **L4** after a time-out / Ctrl+C the teardown never ran → teardown re-run in the launcher after a time-out (same Test-only guard); Ctrl+C removes temp storage and the credentials file; SIGTERM → SIGKILL on POSIX.
+- **Info:** I1 the `.env` copy Next puts in `.next/standalone` is removed after the build; I2 allow-list ids and `SESSION_SECRET` refused from the shell; I4 `hashIdentifierWith` refuses an empty secret; teardown console output redacted; I3 (disposable per-run passwords in git-ignored test output) accepted.
+- **One more e2e test defect** (iPhone, after the fixes): `getByRole("button", { name: "Sign out" })` also matched "Sign out other devices" → `exact: true` (portal, phase1).
+- Tests: `e2e-test-target.test.ts` 7 → 10 (URL redirection incl. the seed guard, fixture-id rule, empty secret).
+- **After the fixes:** lint ✓, typecheck ✓, check:deps ✓, unit 119 files / 3,100 ✓; **full e2e on Test 75 passed, 0 failed, 18 skipped** (desktop Chrome, Pixel 7, iPhone 14); no connection string in any output, server log 0 error lines, e2e records removed.
+
+### 2026-12-06 — DB-backed e2e green on Test: 75 passed, 0 failed (desktop Chrome, Pixel 7, iPhone 14)
+- **Run by Claude with owner authorization** (`npm run test:e2e:test`), five runs; each began with the read-only check "Test branch br-purple-credit-aooeex9m / endpoint ep-quiet-brook-aoktw1hh; not development, not production; 18/18 migrations applied; roles present". Nothing migrated, seeded or reset; teardown removed the e2e records; no connection string in any log; server log 0 error lines.
+- **Run 1 (first ever DB e2e):** 54 passed, 9 failed, 18 skipped. **Final full run:** **75 passed, 0 failed, 18 skipped** (degraded.spec × 15 needs a second server with an unreachable DB; seeded-admin.spec × 3 needs `E2E_SEED_ADMIN_*` — both by design, KI-016).
+- **No application bug found.** All failures were test defects or timing against the remote database, fixed without removing or loosening any assertion:
+  - `admin.spec` login helper navigated away 15 ms after clicking Sign in and cancelled the login POST (trace: POST status -1) → waits for the ERP URL first.
+  - `portal.spec` `getByLabel("New password")` also matched "Confirm new password" (Playwright substring match) → `exact: true` (3 places).
+  - `admin.spec` B5 assumed ≤ 4 menu items (Phase 1); a School Admin now has more, so on phones Settings / Users are in the "More" sheet → `mainMenuLabels()` reads the bar and opens the sheet. The teacher test now opens "More" too (before, its "no Users link" check on phones passed without looking at the sheet — strengthened).
+  - `admin.spec` roles: `/Super Admin/` also matched the School Admin card's description → `/^Super Admin/`.
+  - Timing (KI-113): parent activation ~3 s + /portal render exceeded the 5 s default for that one redirect → 15 s for that expectation; per-test limit 60 s on `test:e2e:test` only (`E2E_TEST_TIMEOUT_MS`; plain `test:e2e` keeps 30 s) — an iPhone run hit 30 s with an axe scan taking ~12 s in WebKit.
+- KI-016 resolved; KI-026 partly resolved; KI-113 opened (performance, Phase 10).
+
+### 2026-12-06 — `npm run test:e2e:test`: e2e launcher for the Test branch (owner-approved)
+- **Why:** DB-backed e2e is the last check before the Phase 1–6 closure reports. The earlier scratchpad launcher read `.env` from a Claude session and was blocked; this one lives in the repo and is run by the owner.
+- `scripts/e2e-test.ts` (`tsx`): shell check → `E2E_TEST_TARGET` guard (Test allow-list; development and production refused) → read-only live identity + all migrations applied + seeded roles (never migrates / seeds / resets) → port check → `next build` → standalone server on 127.0.0.1:3123 with the Test URL, `log` email, no AI, temporary storage → Playwright on desktop-chrome, pixel-7, iphone-14 → always stops the server and removes storage. Time limits 20 / 2 / 60 min; redacted output; exit codes 0–5 (TESTING_STRATEGY "E2E on the Test branch").
+- `E2E_TEST_BRANCH_ONLY=1` makes `tests/e2e/global-setup.ts` / `global-teardown.ts` repeat the Test-only check before they write.
+- **Narrower cleanup:** global-setup used to `DELETE FROM rate_limit_bucket` (every counter); it and global-teardown now delete only buckets of the e2e client IPs (`tests/e2e/e2e-clients.ts`, TEST-NET-2) and e2e usernames / user ids. `lib/crypto.hashIdentifierWith` (explicit secret) added for that.
+- Tests: `tests/unit/e2e-test-target.test.ts` (7: Test accepted; development / production / missing ids refused without leaking the URL; live identity; bucket markers match e2e buckets only).
+- Gates: lint ✓, typecheck ✓, check:deps ✓, unit 119 files / 3,097 ✓. **The launcher itself has not been run** (owner runs `npm run test:e2e:test`).
+
 ### 2026-12-05 — KI-112: import rows wider than the header are refused (owner-approved)
 - `src/lib/import/tabular.ts` `assertNoExtraCells` runs in both parsers (CSV, XLSX with the sheet's row numbers): a data row with a value beyond the header's last column is a row problem; the message names up to five rows (row, column letter, the extra value), the details list up to 20, and the import is blocked ("Nothing was imported") with the fix (keep an amount with a comma in one cell: save from Excel or quote it). Empty trailing cells are fine. Covers every import (previous dues, marks — both read through `readTable`).
 - Tests: `tests/unit/import-extra-cells.test.ts` (7: the `Rs. 1,250.50` case, quoted value accepted, blank trailing cells, many rows, XLSX row numbers, header width, both services use `readTable`); integration `fees-opening` +1 (refused at preview on Test, nothing written) and its late-fee test now reads the invoice it paid (it picked an arbitrary one of two OPENING_BALANCE rows — passed earlier by row order).

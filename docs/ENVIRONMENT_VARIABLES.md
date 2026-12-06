@@ -12,6 +12,8 @@ Names only — **never commit values**. `.env.example` mirrors this list with em
 | `DB_CONNECT_TIMEOUT_MS` | optional | Fail fast when the DB is unreachable; default 10000 (allows a Neon cold start) |
 | `TRUSTED_PROXY_HOPS` | optional | Which `X-Forwarded-For` entry (from the right) is the real client IP; default 1 (one reverse proxy). Set 0 if the app is directly exposed |
 | `E2E_BASE_URL`, `E2E_DATABASE_URL` | e2e only | Server under test and its **development/test** DB (shell variables). Global setup creates disposable `e2e-*` users only after the S-06 guard: `E2E_TARGET_BRANCH_ID` / `E2E_TARGET_ENDPOINT_ID` (in `.env`) must name that branch/endpoint, it must not be in `FORBIDDEN_*`, and the live server must report exactly that identity; accounts are created under the Super Admin lock with audit rows and removed by global teardown |
+| `E2E_TEST_BRANCH_ONLY` | e2e only, set by `npm run test:e2e:test` | `1` makes e2e global-setup / teardown accept only the Test branch (`TEST_TARGET_*`) and refuse development and production. Never set it in the shell yourself (the launcher refuses if it is) |
+| `E2E_TEST_TIMEOUT_MS` | e2e only, set by `npm run test:e2e:test` | Playwright per-test limit (default 30000); the Test launcher sets 60000 because every step crosses the network to Neon |
 | `E2E_DEGRADED_BASE_URL` | e2e only | Second server instance with an unreachable DB, for the degraded-behaviour suite |
 | `E2E_SEED_ADMIN_USERNAME`, `E2E_SEED_ADMIN_PASSWORD` | e2e only | Seeded Super Admin credentials for the seeded-login test |
 | `DB_POOL_MAX` | optional | App-side pool size per instance, default 5 (Neon Free has limited connections) |

@@ -33,7 +33,7 @@ test.describe("portal — public pages", () => {
     await page.getByLabel("Username").fill("9000000001");
     await page.getByLabel("Activation code").fill("ABCD-EFGH-JKMN");
     await page.getByLabel("Your child's date of birth").fill("2016-03-04");
-    await page.getByLabel("New password").fill("A-long-enough-pass");
+    await page.getByLabel("New password", { exact: true }).fill("A-long-enough-pass");
     await page.getByLabel("Confirm new password").fill("A-long-enough-pass");
     await page.getByRole("button", { name: "Activate my account" }).click();
     await expect(page.locator('form [role="alert"]')).toContainText("tick the box to agree");
@@ -64,10 +64,13 @@ test.describe("portal — parent journey", () => {
     await page.getByLabel("Activation code").fill(f.code.toLowerCase()); // case and dashes don't matter
     await page.getByLabel("Your child's date of birth").fill(f.dob);
     await page.getByRole("checkbox", { name: /privacy notice/ }).check();
-    await page.getByLabel("New password").fill(c.newPassword);
+    await page.getByLabel("New password", { exact: true }).fill(c.newPassword);
     await page.getByLabel("Confirm new password").fill(c.newPassword);
     await page.getByRole("button", { name: "Activate my account" }).click();
-    await expect(page).toHaveURL(/\/portal$/);
+    // Activation is the heaviest single request (code + DOB check, Argon2 hash, consent, session, then /portal rendered
+    // in the same response). Against the remote Neon Test branch from a local machine it measured ~3 s to the first
+    // byte plus the /portal stream (2026-12-06), past the 5 s default; the assertion itself is unchanged.
+    await expect(page).toHaveURL(/\/portal$/, { timeout: 15_000 });
     await expect(page.getByRole("heading", { level: 1, name: /^Welcome/ })).toBeVisible();
     await a11y(page);
     await noHorizontalScroll(page);
@@ -97,7 +100,7 @@ test.describe("portal — parent journey", () => {
     await a11y(page);
 
     // Sign out, sign in again with "keep me signed in": a long session for a portal account.
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(page).toHaveURL(/\/login$/);
     await page.getByLabel("Username").fill(f.username);
     await page.getByLabel("Password", { exact: true }).fill(c.newPassword);
@@ -116,7 +119,7 @@ test.describe("portal — parent journey", () => {
     await page.getByLabel("Activation code").fill(f.code);
     await page.getByLabel("Your child's date of birth").fill(f.dob);
     await page.getByRole("checkbox", { name: /privacy notice/ }).check();
-    await page.getByLabel("New password").fill(`${c.newPassword}-x`);
+    await page.getByLabel("New password", { exact: true }).fill(`${c.newPassword}-x`);
     await page.getByLabel("Confirm new password").fill(`${c.newPassword}-x`);
     await page.getByRole("button", { name: "Activate my account" }).click();
     await expect(page.locator('form [role="alert"]')).toContainText("These details don't match");

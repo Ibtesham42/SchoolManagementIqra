@@ -50,6 +50,25 @@ export function endpointOfUrl(u: URL): string {
   return u.hostname.split(".")[0].replace(/-pooler$/, "");
 }
 
+/**
+ * Security review 2026-12-06 L1: the pg driver lets query parameters override the URL's host (`?host=`,
+ * `?hostaddr=`) and Neon routes by `options=endpoint=<id>`, so the hostname alone doesn't decide where a URL
+ * connects. Refuse those redirections (an `options` endpoint must be the allow-listed one). Names only in messages.
+ */
+export function urlRedirectProblems(u: URL, varName: string, endpointId: string): string[] {
+  const problems: string[] = [];
+  for (const k of ["host", "hostaddr"]) {
+    if (u.searchParams.has(k)) problems.push(`${varName} has a "${k}" query parameter (it would override the host)`);
+  }
+  const options = u.searchParams.get("options");
+  if (options !== null) {
+    // `endpoint=<id>` and Neon's older `project=<id>` form (re-check Info).
+    const m = /(?:^|\s)(?:-c\s*)?(?:endpoint|project)=([^\s&]+)/.exec(options);
+    if (m && m[1] !== endpointId) problems.push(`${varName} has an options endpoint that is not the allow-listed endpoint`);
+  }
+  return problems;
+}
+
 /** Step 1 — call with the environment captured BEFORE any .env file is loaded. */
 export function assertShellClean(shellEnv: Record<string, string | undefined>): void {
   const set = SHELL_OVERRIDE_VARS.filter((k) => (shellEnv[k] ?? "") !== "");
@@ -88,6 +107,7 @@ export function resolveSeedTarget(env: Record<string, string | undefined>): Seed
   if (!env.DATABASE_URL) problems.push("DATABASE_URL is not set");
   if (url) {
     const ep = endpointOfUrl(url);
+    problems.push(...urlRedirectProblems(url, "DATABASE_URL", endpointId));
     if (forbiddenEndpointIds.includes(ep)) problems.push("DATABASE_URL points to a FORBIDDEN endpoint (e.g. production)");
     else if (endpointId && ep !== endpointId) problems.push("DATABASE_URL does not point to SEED_TARGET_ENDPOINT_ID (unknown or wrong endpoint)");
     let testEp: string | null = null;
@@ -132,6 +152,12 @@ export interface RunTargetSpec {
 
 export const INTEGRATION_TARGET: RunTargetSpec = { label: "integration tests", urlVar: "TEST_DATABASE_URL", branchVar: "TEST_TARGET_BRANCH_ID", endpointVar: "TEST_TARGET_ENDPOINT_ID", refuseDevelopment: true };
 export const E2E_TARGET: RunTargetSpec = { label: "e2e setup", urlVar: "E2E_DATABASE_URL", branchVar: "E2E_TARGET_BRANCH_ID", endpointVar: "E2E_TARGET_ENDPOINT_ID", refuseDevelopment: false };
+/**
+ * `npm run test:e2e:test` (scripts/e2e-test.ts): e2e against the Neon TEST branch only. The allow-list is the Test
+ * branch (TEST_TARGET_*), and development (SEED_TARGET_*) and production (FORBIDDEN_*) are refused — the launcher
+ * checks it before building, and global-setup / global-teardown check it again (E2E_TEST_BRANCH_ONLY=1).
+ */
+export const E2E_TEST_TARGET: RunTargetSpec = { label: "e2e tests (Test branch)", urlVar: "E2E_DATABASE_URL", branchVar: "TEST_TARGET_BRANCH_ID", endpointVar: "TEST_TARGET_ENDPOINT_ID", refuseDevelopment: true };
 
 /**
  * Same fail-closed rules as the seed, for test runs that write: an explicit branch + endpoint allow-list,
@@ -174,6 +200,7 @@ export function resolveRunTarget(env: Record<string, string | undefined>, spec: 
     }
     if (url) {
       const ep = endpointOfUrl(url);
+      problems.push(...urlRedirectProblems(url, spec.urlVar, endpointId));
       if (forbiddenEndpointIds.includes(ep)) problems.push(`${spec.urlVar} points to a FORBIDDEN endpoint (e.g. production)`);
       else if (endpointId && ep !== endpointId) problems.push(`${spec.urlVar} does not point to ${spec.endpointVar}`);
       if (spec.refuseDevelopment && devEndpoint && ep === devEndpoint) problems.push(`${spec.urlVar} points to the DEVELOPMENT endpoint`);

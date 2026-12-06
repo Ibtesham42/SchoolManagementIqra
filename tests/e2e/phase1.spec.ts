@@ -78,7 +78,7 @@ test("forced password change cannot be bypassed, then the dashboard works", asyn
   await expectNoHorizontalScroll(page);
   await expectNoSeriousA11yViolations(page);
 
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
   await page.goto("/erp");
   await expect(page).toHaveURL(/\/login$/);

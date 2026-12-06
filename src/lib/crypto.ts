@@ -61,6 +61,12 @@ export function lookupHash(value: string): string {
 export function hashIdentifier(value: string): string {
   const secret = process.env.SESSION_SECRET;
   if (!secret) throw new Error("SESSION_SECRET is not set");
+  return hashIdentifierWith(secret, value);
+}
+
+/** Same as hashIdentifier with an explicit secret — for tooling (e2e setup) that reads .env without loading it into process.env. */
+export function hashIdentifierWith(secret: string, value: string): string {
+  if (!secret) throw new Error("hashIdentifierWith: empty secret"); // review I4: same as hashIdentifier
   return createHmac("sha256", secret).update(value).digest("hex").slice(0, 32);
 }
 

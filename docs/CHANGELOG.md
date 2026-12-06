@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ## [Unreleased]
 
 ### Security
+- Database target checks (seed, integration tests, e2e) now also refuse a connection string whose query parameters would send it to a different server; e2e cleanup removes only records the tests provably created.
+
+### Added
+- `npm run test:e2e:test`: runs the browser tests (desktop, Pixel 7, iPhone 14) against a fresh production build on the Neon Test branch only. It checks the target before building, never migrates or seeds, hides secrets in its output and cleans up only what the tests created. The e2e setup no longer clears every rate-limit counter, only those of the test clients.
+
+### Security
 - Two vulnerable libraries inside the database tooling (Prisma) are forced to patched versions; a moderate issue in a library used by Excel import / export is assessed as not reachable and tracked (KI-111).
 
 ### Fixed

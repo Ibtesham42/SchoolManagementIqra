@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from "node:crypto";
 import type pg from "pg";
+import { FIXTURE_ID_RE } from "./e2e-clients";
 import { formatActivationCode, generateActivationCode, hashActivationCode, UNUSABLE_PASSWORD_HASH } from "../../src/lib/auth/activation-code";
 
 /**
@@ -60,12 +61,12 @@ export async function createPortalFixture(client: pg.Client, project: string, pa
 
 /** Removes every e2e family (call after the e2e users are deleted: user.guardian_id is RESTRICT). */
 export async function removePortalFixtures(client: pg.Client): Promise<number> {
-  const { rows } = await client.query<{ id: string }>(`SELECT id FROM student WHERE admitted_session_id IN (SELECT id FROM academic_session WHERE name LIKE 'E2E-%')`);
+  const { rows } = await client.query<{ id: string }>(`SELECT id FROM student WHERE id ~ $1 AND admitted_session_id IN (SELECT id FROM academic_session WHERE name LIKE 'E2E-%' AND id ~ $1)`, [FIXTURE_ID_RE]); // review L3: fixture ids only
   const studentIds = rows.map((r) => r.id);
   const { rows: g } = await client.query<{ guardian_id: string }>(`SELECT DISTINCT guardian_id FROM student_guardian WHERE student_id = ANY($1)`, [studentIds]);
   await client.query(`DELETE FROM student_guardian WHERE student_id = ANY($1)`, [studentIds]);
-  await client.query(`DELETE FROM guardian WHERE id = ANY($1) AND name LIKE 'E2E Parent %'`, [g.map((r) => r.guardian_id)]);
+  await client.query(`DELETE FROM guardian WHERE id = ANY($1) AND id ~ $2 AND name LIKE 'E2E Parent %'`, [g.map((r) => r.guardian_id), FIXTURE_ID_RE]);
   await client.query(`DELETE FROM student WHERE id = ANY($1)`, [studentIds]);
-  await client.query(`DELETE FROM academic_session WHERE name LIKE 'E2E-%'`);
+  await client.query(`DELETE FROM academic_session WHERE name LIKE 'E2E-%' AND id ~ $1`, [FIXTURE_ID_RE]);
   return studentIds.length;
 }

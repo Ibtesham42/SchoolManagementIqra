@@ -36,13 +36,47 @@ Mocks are allowed only for external providers (payment gateway, LLM, email). **N
 |---|---|---|
 | Unit | `npm test` or `npm run test:unit` — **always offline** (KI-043): only `tests/unit`, `.env` is never loaded (`envDir: false`, no dotenv), every database URL is removed from the test process | nothing |
 | Integration | **only** `npm run test:integration` — the explicit opt-in (`npm_lifecycle_event`) collects `tests/integration`, sets `SCHOOL_ERP_INTEGRATION_TESTS=1` and loads `.env`; each file also requires `TEST_DATABASE_URL` (Neon `test` branch, migrated via `.env.test` + `DOTENV_PATH` inside `try/finally` — NEON_SETUP_GUIDE §7.2). A configured `.env` alone never starts them | test DB, owner approval (G5) |
-| E2E | `npm run build`, copy `.next/static` into `.next/standalone/.next/`, start `node .next/standalone/server.js`, then `E2E_BASE_URL=… E2E_DATABASE_URL=<dev DB> npm run test:e2e` | dev DB seeded |
+| E2E | `npm run build` (again after `test:e2e:test`, which removes the `.env` copy from `.next/standalone`), copy `.next/static` into `.next/standalone/.next/`, start `node .next/standalone/server.js`, then `E2E_BASE_URL=… E2E_DATABASE_URL=<dev DB> npm run test:e2e` | dev DB seeded |
+| **E2E on Test (phase closure)** | `npm run test:e2e:test` (owner runs it; extra Playwright args after `--`, e.g. `npm run test:e2e:test -- tests/e2e/phase1.spec.ts`). See "E2E on the Test branch" below | `.env` with `TEST_DATABASE_URL`, `TEST_TARGET_*`, `SEED_TARGET_*`, `FORBIDDEN_*`, `SESSION_SECRET`; Test migrated and seeded; port 3123 free |
 | E2E degraded | also start a second instance with an unreachable `DATABASE_URL` and set `E2E_DEGRADED_BASE_URL` | — |
 | Architecture | `npm run check:deps` (cycles + layer boundaries) and `npm run lint` (layer rules, unsafe-SQL ban) | — |
 | E2E deep health | set `E2E_CRON_SECRET` to the test server's `CRON_SECRET` to exercise `/api/health?deep=1` | — |
 | RBAC matrix doc | `npm run rbac:matrix` after changing `src/lib/rbac/catalog.ts` (a unit test fails if the doc is stale) | — |
 
 | E2E offline (no DB) | start the server with an unreachable `DATABASE_URL`; set `E2E_BASE_URL` and `E2E_DEGRADED_BASE_URL` to it and leave `E2E_DATABASE_URL` unset → auth-pages + degraded specs run, DB specs skip as **pending** | — |
+
+### E2E on the Test branch — `npm run test:e2e:test` (scripts/e2e-test.ts)
+
+Fail-closed launcher for the DB-backed e2e suite. Order of work, each step only after the previous one passed:
+
+1. **Shell check** — refuses if `DATABASE_URL`, `DIRECT_URL`, `TEST_DATABASE_URL`, `DOTENV_PATH`, `DOTENV_CONFIG_PATH` or any `E2E_*` target variable is set in the shell (the target comes from `.env` only).
+2. **Target check, no connection** (`E2E_TEST_TARGET` in `src/lib/db-target-guard.ts`): `TEST_DATABASE_URL`'s host is `TEST_TARGET_ENDPOINT_ID`; the Test ids are not development (`SEED_TARGET_*`) nor production (`FORBIDDEN_*`); all of them must be set.
+3. **Live, read-only** (`BEGIN READ ONLY`): the server reports exactly `TEST_TARGET_BRANCH_ID` / `TEST_TARGET_ENDPOINT_ID`; every folder in `prisma/migrations` is applied; roles SUPER_ADMIN / TEACHER / PARENT exist. **Never migrates, seeds, resets or deletes** — if Test is behind it stops and names what needs owner approval.
+4. Port 3123 must be free; `next build` (20 min limit) with `DATABASE_URL` = `DIRECT_URL` = the verified Test URL; static files copied into `.next/standalone`.
+5. `node .next/standalone/server.js` on `127.0.0.1:3123` (2 min start limit) with the Test URL, `EMAIL_PROVIDER=log`, `AI_PROVIDER=none`, a fresh temporary private-storage folder (deleted afterwards), `TRUSTED_PROXY_HOPS=1`. Server output goes, redacted, to `playwright/.cache/e2e-server.log` (git-ignored).
+6. Playwright with `--project=desktop-chrome --project=pixel-7 --project=iphone-14` (60 min limit; 60 s per test via `E2E_TEST_TIMEOUT_MS`, because every step crosses the network to Neon) and `E2E_TEST_BRANCH_ONLY=1`: global-setup / global-teardown repeat the Test-only check before writing. They create and remove only `e2e-*` users (audited, under the Super Admin lock), `E2E-*` synthetic families and the rate-limit buckets of the e2e client IPs (198.51.100.11–13, TEST-NET-2) and e2e users — never other data.
+7. The server is always stopped and the storage folder removed; every line printed passes a redactor (postgres URLs and secret-looking `.env` values → `[redacted]`).
+
+**Expected output (passing run, abridged):**
+
+```
+[e2e:test] step 1/5 — verifying the database target (Test only) …
+[e2e:test] target verified (read-only): Test branch br-… / endpoint ep-…; not development, not production; N/N migrations applied; roles present.
+[e2e:test] step 2/5 — production build (next build) …
+   … next build output …
+[e2e:test] step 3/5 — starting the server on http://127.0.0.1:3123 (database: Test) …
+[e2e:test] server is up.
+[e2e:test] step 4/5 — Playwright on desktop-chrome, pixel-7, iphone-14 (limit 60 min) …
+Running N tests using 1 worker
+  ✓ [desktop-chrome] › tests/e2e/phase1.spec.ts …
+  -  [pixel-7] › tests/e2e/degraded.spec.ts … (skipped: needs E2E_DEGRADED_BASE_URL)
+  N passed, M skipped
+[e2e:test] step 5/5 — stopping the server and removing the temporary storage folder …
+[e2e:test] finished in K min.
+[e2e:test] RESULT: all e2e tests passed (Test branch).
+```
+
+Skipped as expected: `degraded.spec` (needs a second server with an unreachable DB) and `seeded-admin.spec` (needs `E2E_SEED_ADMIN_*` in the shell). **Exit codes:** 0 passed · 1 tests failed · 2 refused (shell / target / Test not migrated or seeded / port busy — nothing started) · 3 build failed · 4 server did not start · 5 time limit · 130 interrupted. If a run is killed mid-way, leftover `e2e-*` records are removed by the next run's setup.
 
 Skipped tests are reported as skipped, never as passed. A run against a local PostgreSQL is useful for development but does not replace the Neon run.
 

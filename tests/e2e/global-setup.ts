@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parse } from "dotenv";
 import pg from "pg";
 import { hashPassword } from "../../src/lib/auth/password";
-import { assertRunIdentity, E2E_TARGET, IDENTITY_SQL, resolveRunTarget } from "../../src/lib/db-target-guard";
+import { assertRunIdentity, E2E_TARGET, E2E_TEST_TARGET, IDENTITY_SQL, resolveRunTarget } from "../../src/lib/db-target-guard";
+import { E2E_USERS_WHERE, e2eRateLimitMarkers, FIXTURE_ID_RE, ONLY_E2E_BUCKETS_SQL } from "./e2e-clients";
 import { createPortalFixture, removePortalFixtures, type PortalFixture } from "./portal-fixture";
 
 /**
@@ -27,19 +28,32 @@ export function e2eEnv(): Record<string, string | undefined> {
 
 /** Guard + connect; throws (nothing written) unless the target is the allow-listed branch/endpoint. */
 export async function connectVerified(env: Record<string, string | undefined>): Promise<pg.Client> {
-  const target = resolveRunTarget(env, E2E_TARGET);
+  // `npm run test:e2e:test` sets E2E_TEST_BRANCH_ONLY=1: then only the Test branch (TEST_TARGET_*) is accepted and
+  // development / production are refused here too, not only in the launcher.
+  const spec = env.E2E_TEST_BRANCH_ONLY === "1" ? E2E_TEST_TARGET : E2E_TARGET;
+  const target = resolveRunTarget(env, spec);
   const client = new pg.Client({ connectionString: env.E2E_DATABASE_URL });
   await client.connect();
   try {
     await client.query("BEGIN READ ONLY");
     const { rows } = await client.query<{ branch: string | null; endpoint: string | null }>(IDENTITY_SQL);
-    assertRunIdentity(rows[0], target, E2E_TARGET);
+    assertRunIdentity(rows[0], target, spec);
     await client.query("ROLLBACK");
     return client;
   } catch (e) {
     await client.end().catch(() => undefined);
     throw e;
   }
+}
+
+/** Rate-limit bucket markers for this run (needs SESSION_SECRET, the key the server hashes subjects with). */
+export function e2eBucketMarkers(env: Record<string, string | undefined>, subjects: string[]): string[] {
+  if (!env.SESSION_SECRET) throw new Error("SESSION_SECRET missing in .env — needed to find the e2e rate-limit buckets");
+  return e2eRateLimitMarkers(env.SESSION_SECRET, subjects);
+}
+
+function e2eUsernames(creds: Record<string, { admin: string; readyAdmin: string; teacher: string; portal?: PortalFixture }>): string[] {
+  return Object.values(creds).flatMap((c) => [c.admin, c.readyAdmin, c.teacher, ...(c.portal ? [c.portal.username] : [])]);
 }
 
 export default async function globalSetup() {
@@ -56,7 +70,7 @@ export default async function globalSetup() {
     await client.query("BEGIN");
     // ADR-025: Super Admin membership changes take the guard lock as the first statement.
     await client.query(`SELECT pg_advisory_xact_lock(hashtext('school_erp.super_admin_guard'))`);
-    await client.query(`DELETE FROM "user" WHERE username LIKE 'e2e-%'`);
+    await client.query(`DELETE FROM "user" WHERE ${E2E_USERS_WHERE}`, [FIXTURE_ID_RE]); // leftovers of an interrupted run only
     await removePortalFixtures(client); // Phase 6A-M4: e2e families left by an interrupted run
     const roles = await client.query<{ id: string; key: string }>(`SELECT id, key FROM role WHERE key IN ('SUPER_ADMIN','TEACHER','PARENT')`);
     const roleId = (k: string) => {
@@ -86,8 +100,8 @@ export default async function globalSetup() {
       const portal = await createPortalFixture(client, p, roleId("PARENT"));
       creds[p] = { admin, readyAdmin, teacher, password, newPassword: `E2e-new-${randomBytes(9).toString("base64url")}`, portal };
     }
-    // Development/test only (guarded above): clears lockouts left by earlier e2e runs.
-    await client.query(`DELETE FROM rate_limit_bucket`);
+    // Clears lockouts left by earlier e2e runs — only buckets of the e2e client IPs and e2e usernames, never others.
+    await client.query(ONLY_E2E_BUCKETS_SQL, [e2eBucketMarkers(env, e2eUsernames(creds))]);
     await client.query("COMMIT");
   } catch (e) {
     await client.query("ROLLBACK").catch(() => undefined);
