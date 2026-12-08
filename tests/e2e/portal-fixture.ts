@@ -59,10 +59,45 @@ export async function createPortalFixture(client: pg.Client, project: string, pa
   return { username, code: formatActivationCode(code), dob: "2016-03-04", childName: "Asha E2E", ownStudentId, otherStudentId };
 }
 
+/**
+ * KI-031 UI audit: enrolls a fixture child (ACTIVE) in a synthetic class + section of its fixture session, so the child
+ * is in the audience of whole-school notices and the portal notice page can be opened. Fixture ids and "E2E" codes
+ * only; removed by removePortalFixtures.
+ */
+export async function enrollFixtureChild(client: pg.Client, studentId: string): Promise<void> {
+  const tag = randomBytes(3).toString("hex").toUpperCase();
+  const [classId, sectionId] = [id(), id()];
+  const { rows } = await client.query<{ sid: string }>(`SELECT admitted_session_id AS sid FROM student WHERE id = $1 AND id ~ $2`, [studentId, FIXTURE_ID_RE]);
+  const sessionId = rows[0]!.sid;
+  await client.query(`INSERT INTO school_class (id, code, name, name_key, numeric_level, updated_at) VALUES ($1, $2, $3::text, lower($3::text), 1, now())`, [classId, `E2E${tag}`, `E2E Audit Class ${tag}`]);
+  await client.query(`INSERT INTO section (id, academic_session_id, class_id, name, name_key, code, capacity, updated_at) VALUES ($1, $2, $3, 'A', 'a', $4, 40, now())`, [sectionId, sessionId, classId, `E2E${tag}-A`]);
+  await client.query(`INSERT INTO student_enrollment (id, student_id, academic_session_id, section_id, status, enrolled_on, updated_at) VALUES ($1, $2, $3, $4, 'ACTIVE', DATE '2030-06-01', now())`, [id(), studentId, sessionId, sectionId]);
+  // Marks sheet page (needs ?es=<exam subject>&section=<section>): one subject of the class in an exam open for marks entry.
+  const [subjectId, classSubjectId, scaleId, examId] = [id(), id(), id(), id()];
+  await client.query(`INSERT INTO subject (id, code, name, name_key, updated_at) VALUES ($1, $2, $3::text, lower($3::text), now())`, [subjectId, `E2E${tag}`, `E2E Audit Subject ${tag}`]);
+  await client.query(`INSERT INTO class_subject (id, academic_session_id, class_id, subject_id, updated_at) VALUES ($1, $2, $3, $4, now())`, [classSubjectId, sessionId, classId, subjectId]);
+  await client.query(`INSERT INTO grade_scale (id, name, name_key, updated_at) VALUES ($1, $2::text, lower($2::text), now())`, [scaleId, `E2E Audit Scale ${tag}`]);
+  await client.query(`INSERT INTO grade_band (id, scale_id, min_percent, grade, updated_at) VALUES ($1, $2, 0, 'A', now())`, [id(), scaleId]);
+  await client.query(`INSERT INTO examination (id, academic_session_id, name, name_key, grade_scale_id, status, updated_at) VALUES ($1, $2, $3::text, lower($3::text), $4, 'MARKS_ENTRY', now())`, [examId, sessionId, `E2E Audit Exam ${tag}`, scaleId]);
+  await client.query(`INSERT INTO exam_subject (id, academic_session_id, examination_id, class_subject_id, max_theory, updated_at) VALUES ($1, $2, $3, $4, 100, now())`, [id(), sessionId, examId, classSubjectId]);
+}
+
 /** Removes every e2e family (call after the e2e users are deleted: user.guardian_id is RESTRICT). */
 export async function removePortalFixtures(client: pg.Client): Promise<number> {
   const { rows } = await client.query<{ id: string }>(`SELECT id FROM student WHERE id ~ $1 AND admitted_session_id IN (SELECT id FROM academic_session WHERE name LIKE 'E2E-%' AND id ~ $1)`, [FIXTURE_ID_RE]); // review L3: fixture ids only
   const studentIds = rows.map((r) => r.id);
+  // KI-031 audit fixture (enrollFixtureChild), children first: exam rows of fixture sessions, enrollments, sections, classes.
+  const fixtureSessions = `SELECT id FROM academic_session WHERE name LIKE 'E2E-%' AND id ~ $1`;
+  await client.query(`DELETE FROM marks_sheet WHERE exam_subject_id IN (SELECT id FROM exam_subject WHERE id ~ $1 AND academic_session_id IN (${fixtureSessions}))`, [FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM exam_subject WHERE id ~ $1 AND academic_session_id IN (${fixtureSessions})`, [FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM examination WHERE id ~ $1 AND name LIKE 'E2E Audit Exam %' AND academic_session_id IN (${fixtureSessions})`, [FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM grade_band WHERE id ~ $1 AND scale_id IN (SELECT id FROM grade_scale WHERE id ~ $1 AND name LIKE 'E2E Audit Scale %')`, [FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM grade_scale WHERE id ~ $1 AND name LIKE 'E2E Audit Scale %' AND NOT EXISTS (SELECT 1 FROM examination e WHERE e.grade_scale_id = grade_scale.id)`, [FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM class_subject WHERE id ~ $1 AND academic_session_id IN (${fixtureSessions})`, [FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM subject WHERE id ~ $1 AND name LIKE 'E2E Audit Subject %' AND NOT EXISTS (SELECT 1 FROM class_subject c WHERE c.subject_id = subject.id)`, [FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM student_enrollment WHERE student_id = ANY($1) AND id ~ $2`, [studentIds, FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM section WHERE id ~ $1 AND code LIKE 'E2E%' AND academic_session_id IN (SELECT id FROM academic_session WHERE name LIKE 'E2E-%' AND id ~ $1)`, [FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM school_class WHERE id ~ $1 AND name LIKE 'E2E Audit Class %' AND NOT EXISTS (SELECT 1 FROM section s WHERE s.class_id = school_class.id)`, [FIXTURE_ID_RE]);
   const { rows: g } = await client.query<{ guardian_id: string }>(`SELECT DISTINCT guardian_id FROM student_guardian WHERE student_id = ANY($1)`, [studentIds]);
   await client.query(`DELETE FROM student_guardian WHERE student_id = ANY($1)`, [studentIds]);
   await client.query(`DELETE FROM guardian WHERE id = ANY($1) AND id ~ $2 AND name LIKE 'E2E Parent %'`, [g.map((r) => r.guardian_id), FIXTURE_ID_RE]);

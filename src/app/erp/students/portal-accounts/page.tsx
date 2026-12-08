@@ -52,7 +52,7 @@ export default async function PortalAccountsPage({ searchParams }: { searchParam
   return (
     <div className="mx-auto grid max-w-4xl gap-4">
       <p className="text-sm">
-        <Link href="/erp/students" className="text-muted-foreground underline-offset-4 hover:underline">
+        <Link href="/erp/students" className="inline-flex min-h-11 items-center text-muted-foreground underline-offset-4 hover:underline">
           ← Students
         </Link>
       </p>

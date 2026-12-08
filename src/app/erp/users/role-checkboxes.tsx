@@ -26,7 +26,7 @@ export function RoleCheckboxes({ roles, selected, error }: { roles: RoleOption[]
               disabled={r.disabled}
               className="mt-0.5"
             />
-            <Label htmlFor={`role-${r.key}`} className="grid gap-0.5 font-normal leading-snug">
+            <Label htmlFor={`role-${r.key}`} className="grid min-h-11 content-center gap-0.5 font-normal leading-snug">
               <span className="font-medium">{r.name}</span>
               {r.description && <span className="text-xs text-muted-foreground">{r.description}</span>}
             </Label>

@@ -9,6 +9,8 @@ export const E2E_CLIENT_IPS = {
   "desktop-chrome": "198.51.100.11",
   "pixel-7": "198.51.100.12",
   "iphone-14": "198.51.100.13",
+  // KI-031 UI audit (ui-audit.spec): its own client so its sign-ins never count against the device projects.
+  "ui-audit": "198.51.100.14",
 } as const;
 
 /**

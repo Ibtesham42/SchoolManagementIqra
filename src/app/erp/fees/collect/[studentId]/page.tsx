@@ -33,11 +33,11 @@ export default async function CollectStudentPage({ params }: { params: Promise<{
       <PageHeader title={view.student.fullName} description={`${view.student.studentCode} · ${view.student.className} ${view.student.sectionCode}`} />
       <FeesTabs current="collect" />
       <p className="text-sm">
-        <Link href="/erp/fees/collect" className="underline">
+        <Link href="/erp/fees/collect" className="inline-flex min-h-11 items-center underline">
           Another student
         </Link>
         {" · "}
-        <Link href={`/erp/fees/students/${view.student.studentId}`} className="underline">
+        <Link href={`/erp/fees/students/${view.student.studentId}`} className="inline-flex min-h-11 items-center underline">
           Fee ledger
         </Link>
       </p>

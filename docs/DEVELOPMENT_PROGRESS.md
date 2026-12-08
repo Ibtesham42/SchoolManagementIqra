@@ -18,6 +18,11 @@
 - **transport-m3 on Test after the migration:** first run 4 / 6 (the first alerts test exceeded its 60 s limit, the next failed after it); the two following runs **6 / 6** each. Likely the first alert run recording markers for every expiring item left on Test — recorded as KI-116, to re-check in 7A-M6.
 - Next: 7A-M5.
 
+### 2026-12-08 — KI-031 browser audit PASSED; **Phases 1–6 CLOSED** (owner approved D2–D4, D6, D8)
+- `ui-audit.spec` on Test: **105 / 105 routes × 360 / 768 / 1280 px, 0 findings** after fixes (render, axe serious / critical, overflow, 44 px touch). Fixtures extended: audit child enrolled (synthetic class / section) + synthetic exam, so the portal notice and the marks sheet open with real data; teardown removes them (fixture ids only).
+- Fixes: touch targets on 27 links across Phases 2–5 pages, placeholder contrast (3 pages). Gates: lint 0 errors, typecheck, check:deps, unit (see closure review §1). No integration / full e2e re-run (unchanged code paths; owner instruction 2026-12-08).
+- [PHASE_1_6_CLOSURE_REVIEW.md](PHASE_1_6_CLOSURE_REVIEW.md) rewritten with GO per phase; **owner approved all 2026-12-08**. Phase 7A (Transport) resumes on `feat/phase7a-transport`.
+
 ### 2026-12-06 — Phase 7A: migration applied (development, Test), catalog synced, M3 staff inbox + daily alerts
 - **Migration `20261130000000_phase7a_transport` (owner-approved 2026-12-06):** final SQL re-checked offline (every statement of the schema diff present). Development first: shell clean; target proven with the seed guard (allow-listed branch + endpoint, not FORBIDDEN, not Test) and the live identity on both URLs; before / after snapshots; `migrate deploy` 19/19; drift exit 0; `db:check` ✓. Then Test (Test-only guard: development and production refused, live identity): same results. On both, the only existing table whose row count changed is `_prisma_migrations` (18 → 19); 7 new empty tables. Production untouched.
 - **Catalog sync 89 / 13 / 320 → 94 / 13 / 335 (owner-approved):** dry run on each (exactly the approved 5 permissions + 15 grants on SUPER_ADMIN, SCHOOL_ADMIN, PRINCIPAL, ADMISSION_OFFICER, TRANSPORT_MANAGER; no scope difference, no extra grant), then one guarded transaction each (Super Admin guard lock first, identity re-checked inside, every role verified exactly, 5 audit rows); re-run dry run: nothing to add.
@@ -37,6 +42,8 @@
   - **I-3** plan text corrected (dedicated owner-bound download routes); **I-4** settings read without a transaction; I-1 (integration tests) pending the migration; I-2 / I-5 accepted (history uploads to retired vehicles; scan file name only to `transport.manage`).
   - After the fixes: lint ✓, typecheck ✓, check:deps ✓, unit 122 files / 3,313 ✓.
 - **Not done yet:** integration tests (need the migration on Test), M3–M6.
+### 2026-12-06 — Phases 1–6 closure review prepared (DRAFT; owner decisions pending)
+- [PHASE_1_6_CLOSURE_REVIEW.md](PHASE_1_6_CLOSURE_REVIEW.md): evidence per phase (unit 3,100; integration 319 / 319; e2e 75 / 0 on 3 devices), KI-031 evaluated separately (still **Open**), recommendations: Phase 1 GO on three owner conditions; Phases 2–5 NO-GO until a browser UI audit pass (KI-031) and the named journeys; Phase 6 conditional GO. Decisions D1–D7 for the owner. **Phase 7 remains on hold.**
 
 ### 2026-12-06 — Security review of the e2e launcher: GO (0 Critical / High / Medium); 4 Low + 4 Info fixed
 - **security-auditor (read-only, static; no .env, no DB):** target validation, redaction, cleanup scope, server start/stop, setup/teardown permissions, paths to development / production. **GO**; re-check after fixes **GO**, no new issue.

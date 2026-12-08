@@ -244,3 +244,30 @@ Run as planned with one owner-confirmed change: **8 users including Super Admin*
 **Evidence (session scratchpad `s8/`):** 24 directory screenshots (8 roles × 3 widths), School Admin profile/edit at 360/768/1280, after-leaving and refused-leaving screenshots, Class Teacher other-section screenshot, `export-section-A.csv`, `results.json`, `followup-results.json`, dev-server log.
 
 **Cleanup:** 62 rows deleted + 1 updated in one transaction (counts in the progress log); Test verified clean; catalog unchanged.
+
+## 22. KI-031 — automated browser audit of every screen (2026-12-06 / 08, Neon Test branch) — PASSED
+
+**How:** `npm run test:e2e:test -- tests/e2e/ui-audit.spec.ts --project=desktop-chrome` (Test-only launcher, production
+build). The spec discovers every `page.tsx` under `src/app/erp` and `src/app/portal`, resolves a real record for each
+dynamic route with a read-only query, and opens each page at 360, 768 (touch emulation) and 1280 px.
+
+**Checks per page and width:** renders (HTTP < 400, not sent to /login, no error heading); axe — no serious / critical
+violations; no horizontal overflow; on touch widths every link / button / input ≥ 44 × 44 px. Full-page screenshot.
+
+| Run | Pages | Findings |
+|---|---|---|
+| 2026-12-06 (last saved report; earlier passes fixed in place) | 105 | 10 touch, 3 render (portal notice: fixture child not in any audience — fixture gap, app correct), 1 id (marks sheet: no exam subject on Test) |
+| 2026-12-08 full run | 105 × 3 widths | **2** (marks-sheet "Marks" link 37 px wide) — fixed |
+| 2026-12-08 re-run of the fixed page | 1 × 3 | **0** |
+
+**Fixes:** inline back-links (`← Students`, `All exams`, `Back to the profile`, …) and table links get a 44 px target
+(`inline-flex min-h-11`, desktop tables only on coarse pointers); "No photo" placeholders use foreground text (contrast);
+salary list name link; the marks-sheet "Marks" link `min-w-11`.
+
+**Visual spot check (Claude, 360 px):** marks entry grid, fee collection, attendance register, portal notice — layouts
+single-column, sticky save bar and bottom navigation correct (overlap in screenshots is the full-page capture of fixed
+elements, not a layout fault).
+
+**Not covered (by design):** submitting forms in the browser — every mutation is covered by the integration suites
+(319 / 319 on Test). KI-031 closed.
+

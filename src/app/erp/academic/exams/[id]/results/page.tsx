@@ -41,7 +41,7 @@ export default async function ResultsPage({ params, searchParams }: { params: Pr
       <AcademicTabs current={academicAll ? "exams" : "marks"} {...academicTabFlags(ctx)} />
       {academicAll && (
         <p className="text-sm">
-          <Link href={`/erp/academic/exams/${exam.id}`} className="underline">
+          <Link href={`/erp/academic/exams/${exam.id}`} className="inline-flex min-h-11 items-center underline">
             Back to {exam.name}
           </Link>
         </p>

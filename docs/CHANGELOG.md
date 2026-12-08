@@ -9,10 +9,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Transport routes and fees** (7A-M4): fare zones per session (full and one-way amounts); routes with a vehicle, driver and attendant, and their stops in order with pick-up and drop times; assigning a student to a route and stop (pick-up, drop or both), changing or ending it, with a seat check per direction; the transport fee is added to the student's installments that are not invoiced yet (issued invoices and receipts never change), and re-priced when a fare changes (with a preview first); a printable route list of students per stop (guardian phone only for permitted staff, flagged when a route is too long to print in full); a Transport section on the student profile; a list of leavers who still hold a seat. Cancelling an invoice rebuilds its transport fee from the current route and fare.
 - **Alerts for staff** (bell in the ERP header, **Alerts** page): staff who can view transport get an in-app alert when a vehicle document or a driving licence reaches 30, 7 and 0 days before expiry (the days are set in Transport → Settings). Each alert is sent once per stage; opening it marks it read and goes to the vehicle or crew page. Alerts are no longer shown to someone who lost access to transport. No email or SMS.
 
+### Fixed
+- Links on ERP pages (back-links, table links, marks sheet, salaries) are at least 44 px tall on touch screens; "No photo" placeholders have readable contrast.
+
 ### Security
 - Database target checks (seed, integration tests, e2e) now also refuse a connection string whose query parameters would send it to a different server; e2e cleanup removes only records the tests provably created.
 
 ### Added
+- Browser audit of every ERP and portal screen (`tests/e2e/ui-audit.spec.ts`, KI-031): 105 pages at phone, tablet and desktop widths — renders, accessibility, no sideways scroll, touch targets.
 - `npm run test:e2e:test`: runs the browser tests (desktop, Pixel 7, iPhone 14) against a fresh production build on the Neon Test branch only. It checks the target before building, never migrates or seeds, hides secrets in its output and cleans up only what the tests created. The e2e setup no longer clears every rate-limit counter, only those of the test clients.
 
 ### Security

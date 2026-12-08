@@ -43,7 +43,7 @@ export default async function SalariesPage({ searchParams }: { searchParams: Pro
                 {pending.map((p) => (
                   <li key={p.id} className="grid gap-2 rounded-lg border p-3 text-sm">
                     <div className="flex flex-wrap justify-between gap-2">
-                      <Link href={`/erp/payroll/salaries/${p.employee.id}`} className="font-medium underline-offset-2 hover:underline">
+                      <Link href={`/erp/payroll/salaries/${p.employee.id}`} className="inline-flex min-h-11 flex-wrap items-center gap-x-1 font-medium underline-offset-2 hover:underline">
                         {p.employee.fullName} <span className="font-mono text-xs text-muted-foreground">{p.employee.employeeCode}</span>
                       </Link>
                       <span className="tabular-nums">₹{p.basic.toFixed(2)} basic</span>

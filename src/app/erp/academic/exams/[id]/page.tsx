@@ -56,7 +56,7 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
       <PageHeader title={exam.name} description={`${exam.academicSession.name} · grading scale ${exam.gradeScale.name}`} />
       <AcademicTabs current="exams" {...academicTabFlags(ctx)} />
       <p className="text-sm">
-        <Link href={`/erp/academic/exams?session=${exam.academicSession.id}`} className="underline">
+        <Link href={`/erp/academic/exams?session=${exam.academicSession.id}`} className="inline-flex min-h-11 items-center underline">
           All exams
         </Link>
       </p>

@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { E2E_USERS_WHERE, FIXTURE_ID_RE, ONLY_E2E_BUCKETS_SQL } from "./e2e-clients";
 import { connectVerified, E2E_ACTOR_LABEL, e2eBucketMarkers, e2eEnv } from "./global-setup";
+import { removeHrFixtures } from "./hr-fixture";
 import { removePortalFixtures } from "./portal-fixture";
 
 /**
@@ -25,6 +26,7 @@ export default async function globalTeardown() {
     try {
       await client.query("BEGIN");
       await removePortalFixtures(client);
+      await removeHrFixtures(client); // KI-031 audit (fixture ids only)
       await client.query("COMMIT");
     } catch (e) {
       await client.query("ROLLBACK").catch(() => undefined);
@@ -37,4 +39,6 @@ export default async function globalTeardown() {
     await client.end();
   }
   rmSync("playwright/.cache/e2e-credentials.json", { force: true });
+  // ui-audit.spec saved signed-in states (session cookies of the now-deleted e2e accounts).
+  for (const f of ["ui-audit-admin.json", "ui-audit-parent.json"]) rmSync(`playwright/.cache/${f}`, { force: true });
 }
