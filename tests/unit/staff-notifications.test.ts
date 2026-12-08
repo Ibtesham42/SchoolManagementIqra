@@ -85,6 +85,17 @@ describe("daily alerts: one alert per threshold (dedupe key carries the threshol
     expect(src).toMatch(/permissionHolderIdsTx\(prisma, "transport\.read"\)/);
     expect(src).toMatch(/take: TAKE/);
   });
+  it("KI-115: sent stages are skipped; markers are written only after delivery and only when someone received it (source)", () => {
+    const src = read("src", "modules", "transport", "transport-alerts.service.ts");
+    const skip = src.indexOf("!sent.has(i.key)");
+    const deliver = src.indexOf("await deliverStaff(fresh");
+    const mark = src.indexOf("if (recipients.length) await markStaffAlertsSent(fresh");
+    expect(skip).toBeGreaterThan(0);
+    expect(deliver).toBeGreaterThan(skip);
+    expect(mark).toBeGreaterThan(deliver);
+    // The retention cleanup never touches the markers.
+    expect(read("src", "lib", "maintenance.ts")).not.toMatch(/staffAlertMarker/);
+  });
   it("recipients are staff accounts holding the permission at ALL (source)", () => {
     const src = read("src", "modules", "identity", "permission-holders.tx.ts");
     expect(src).toMatch(/guardianId: null,\s*studentId: null/);

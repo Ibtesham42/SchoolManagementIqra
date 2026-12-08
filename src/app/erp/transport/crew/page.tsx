@@ -64,7 +64,10 @@ export default async function CrewPage({ searchParams }: { searchParams: Promise
                   <Link href={href(c.id)} className="grid min-h-11 gap-1 rounded-xl border bg-background p-4 active:bg-muted">
                     <span className="flex items-center justify-between gap-2">
                       <span className="font-medium">{c.name}</span>
-                      <Badge variant="outline">{CREW_ROLE_LABEL[c.role]}</Badge>
+                      <span className="flex flex-wrap gap-1">
+                        <Badge variant="outline">{CREW_ROLE_LABEL[c.role]}</Badge>
+                        {c.staffIneligible && <Badge variant="destructive">Not eligible: left or teaching</Badge>}
+                      </span>
                     </span>
                     <span className="text-sm text-muted-foreground">
                       {c.kind === "EMPLOYEE" ? `Staff ${c.employeeCode}` : c.agency ? `Agency: ${c.agency}` : "External"}
@@ -102,6 +105,11 @@ export default async function CrewPage({ searchParams }: { searchParams: Promise
                           {c.name}
                         </Link>
                         {!c.isActive && <span className="ml-2 text-sm text-muted-foreground">(inactive)</span>}
+                        {c.staffIneligible && (
+                          <Badge variant="destructive" className="ml-2">
+                            Not eligible: left or teaching
+                          </Badge>
+                        )}
                       </TableCell>
                       <TableCell>{CREW_ROLE_LABEL[c.role]}</TableCell>
                       <TableCell>{c.kind === "EMPLOYEE" ? `Staff ${c.employeeCode}` : (c.agency ?? "External")}</TableCell>

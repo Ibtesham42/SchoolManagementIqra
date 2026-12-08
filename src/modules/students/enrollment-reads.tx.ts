@@ -168,3 +168,14 @@ export async function currentEnrollment(db: Db, studentId: string) {
   };
 }
 export type CurrentEnrollment = NonNullable<Awaited<ReturnType<typeof currentEnrollment>>>;
+
+/**
+ * Phase 7A-M4 (PHASE_7_PLAN §2.7): FOR SHARE on the student row, the first lock of a transport allocation write. It
+ * waits for — and blocks — `changeStudentStatus` (which takes the row FOR UPDATE), so an allocation can't be created
+ * for a student who is leaving at that moment. Returns false for a missing or soft-deleted student. No authorization.
+ */
+export async function lockStudentShared(tx: Tx, studentId: string): Promise<boolean> {
+  await tx.$queryRaw`SELECT set_config('lock_timeout', '5s', true) AS lock_timeout`;
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM student WHERE id = ${studentId} AND deleted_at IS NULL FOR SHARE`;
+  return rows.length > 0;
+}

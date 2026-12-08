@@ -104,6 +104,7 @@ export const APP_TABLES_IN_FK_ORDER = [
   "student_transport", // → student_enrollment, transport_route, transport_stop, user
   "audit_log",
   "notification",
+  "staff_alert_marker", // no FKs (alert keys only; KI-115)
   "sequence_counter",
   "rate_limit_bucket",
   "usage_counter",

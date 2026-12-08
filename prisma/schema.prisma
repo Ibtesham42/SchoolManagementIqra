@@ -553,6 +553,17 @@ model Notification {
   @@map("notification")
 }
 
+/// Phase 7A (KI-115): durable record that a staff alert stage was sent ("vehdoc:<doc>:7", "crewlic:<crew>:<date>:0").
+/// Outlives the 90-day notification retention so an alert stage is never repeated; not read by any user-facing query.
+model StaffAlertMarker {
+  id        String   @id @default(cuid(2))
+  alertKey  String   @unique @map("alert_key") @db.VarChar(120)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("staff_alert_marker")
+}
+
 /// Phase 6A (P4, P6): single-use activation codes for portal accounts (printed slip or email). Only the hash is stored;
 /// the newest unused code of a user is the only valid one (enforced by the service under the user lock).
 enum ActivationChannel {

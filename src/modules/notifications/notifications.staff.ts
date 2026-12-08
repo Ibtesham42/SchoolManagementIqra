@@ -68,6 +68,31 @@ export async function deliverStaff(drafts: readonly StaffNotificationDraft[]): P
   return created;
 }
 
+// ───────────────────────────── durable stage markers (KI-115) ─────────────────────────────
+
+/**
+ * Which of these alert keys were already sent at some point — kept beyond the 90-day notification retention, so a
+ * stage is never alerted twice. Bounded by the caller's key list (`in` on the unique key).
+ */
+export async function sentStaffAlertKeys(keys: readonly string[]): Promise<Set<string>> {
+  const sent = new Set<string>();
+  for (let i = 0; i < keys.length; i += BATCH) {
+    const rows = await prisma.staffAlertMarker.findMany({ where: { alertKey: { in: keys.slice(i, i + BATCH) } }, select: { alertKey: true } });
+    for (const r of rows) sent.add(r.alertKey);
+  }
+  return sent;
+}
+
+/**
+ * Records keys as sent — call only AFTER their delivery. Idempotent (unique key, skipDuplicates): two concurrent runs
+ * both record without error. Delivery itself can't duplicate meanwhile: the notification rows' (user, key) index
+ * holds for 90 days, far longer than the gap between delivering and recording.
+ */
+export async function markStaffAlertsSent(keys: readonly string[]): Promise<void> {
+  const valid = keys.filter((k) => staffNotificationPermission(k) !== null && k.length <= 120);
+  for (let i = 0; i < valid.length; i += BATCH) await prisma.staffAlertMarker.createMany({ data: valid.slice(i, i + BATCH).map((alertKey) => ({ alertKey })), skipDuplicates: true });
+}
+
 // ───────────────────────────── the staff user's own rows ─────────────────────────────
 
 function gate(ctx: AuthContext): void {

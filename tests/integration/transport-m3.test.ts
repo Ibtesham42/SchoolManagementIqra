@@ -30,6 +30,7 @@ describe.skipIf(!enabled)("Transport 7A-M3 alerts + staff inbox (integration)", 
   let manager: Ctx, accountant: Ctx, librarian: Ctx;
   let managerId: string, accountantId: string, librarianId: string, portalUserId: string, guardianId: string;
   let vehicleId: string, docSoon: string, docLater: string, crewId: string;
+  let renewedDoc = "none";
   const DAY = 86_400_000;
   const T0 = Date.now();
   const iso = (offsetDays: number) => new Date(T0 + offsetDays * DAY).toISOString().slice(0, 10);
@@ -65,6 +66,7 @@ describe.skipIf(!enabled)("Transport 7A-M3 alerts + staff inbox (integration)", 
     m.setStorageDriverForTests(undefined);
     // Alerts go to every transport.read holder on Test: remove every row about our records, whoever received it.
     if (docSoon) await prisma.notification.deleteMany({ where: { OR: ours().map((p) => ({ dedupeKey: { startsWith: p } })) } });
+    if (docSoon) await prisma.staffAlertMarker.deleteMany({ where: { OR: [...ours(), `vehdoc:${renewedDoc}:`].map((p) => ({ alertKey: { startsWith: p } })) } });
     const docs = await prisma.vehicleDocument.findMany({ where: { vehicleId }, select: { fileId: true } });
     await prisma.transportCrew.deleteMany({ where: { id: crewId } });
     await prisma.vehicleDocument.deleteMany({ where: { vehicleId } });
@@ -150,5 +152,24 @@ describe.skipIf(!enabled)("Transport 7A-M3 alerts + staff inbox (integration)", 
     expect(await m.countStaffUnread(pending)).toBe(0);
     const row = await m.prisma.notification.findFirstOrThrow({ where: { userId: managerId, dedupeKey: { startsWith: `vehdoc:${docSoon}:` } }, select: { id: true } });
     await expect(m.openStaffNotification(pending, row.id)).rejects.toMatchObject({ name: "NotFoundError" });
+  });
+
+  it("KI-115: a stage is not repeated after its notification rows are removed (90-day retention); concurrent runs don't duplicate; a renewal alerts again", async () => {
+    const soonKeys = [`vehdoc:${docSoon}:0`, `vehdoc:${docSoon}:7`];
+    expect((await m.prisma.staffAlertMarker.findMany({ where: { alertKey: { in: soonKeys } } })).length).toBe(2);
+    // Simulate the retention delete of every notification row of our document (all recipients).
+    await m.prisma.notification.deleteMany({ where: { dedupeKey: { startsWith: `vehdoc:${docSoon}:` } } });
+    const res = await m.runTransportDailyAlerts(new Date(T0 + 95 * DAY)); // long expired: threshold 0 again
+    expect(res.alreadySent).toBeGreaterThanOrEqual(1);
+    expect(await m.prisma.notification.count({ where: { dedupeKey: { startsWith: `vehdoc:${docSoon}:` } } })).toBe(0);
+    // A renewal (new document id): the new cycle alerts — and two concurrent runs deliver it once per holder.
+    const pdf = { bytes: new Uint8Array(Buffer.from("%PDF-1.7\nsynthetic renew\n%%EOF")), fileName: "r.pdf" };
+    renewedDoc = (await m.addVehicleDocument(manager, vehicleId, { type: "INSURANCE", label: null, number: null, issuedOn: iso(90), expiresOn: iso(100) }, pdf)).id;
+    await Promise.all([m.runTransportDailyAlerts(new Date(T0 + 95 * DAY)), m.runTransportDailyAlerts(new Date(T0 + 95 * DAY))]);
+    const rows = await m.prisma.notification.findMany({ where: { dedupeKey: `vehdoc:${renewedDoc}:7` }, select: { userId: true } });
+    const holders = await m.permissionHolderIdsTx(m.prisma, "transport.read");
+    expect(rows.length).toBe(holders.length);
+    expect(new Set(rows.map((r) => r.userId)).size).toBe(rows.length);
+    expect(await m.prisma.staffAlertMarker.count({ where: { alertKey: `vehdoc:${renewedDoc}:7` } })).toBe(1);
   });
 });

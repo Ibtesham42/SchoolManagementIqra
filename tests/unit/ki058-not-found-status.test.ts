@@ -84,6 +84,8 @@ vi.mock("@/modules/students/family-accounts.service", () => ({
   getStudentAccount: vi.fn(async () => ({ enabled: false, minClassLevel: 9, problem: "off", suggestedUsername: null, account: null })),
 }));
 vi.mock("@/modules/settings/settings.public", () => ({ getSchoolTimezone: vi.fn(async () => "Asia/Kolkata") }));
+// Phase 7A-M4: the "Transport" panel (staff who can read transport) — no database in this unit test.
+vi.mock("@/modules/transport/allocations.service", () => ({ getStudentTransport: vi.fn(async () => []) }));
 
 const { default: StudentPage } = await import("@/app/erp/students/[id]/page");
 const { NotPermitted } = await import("@/components/erp/not-permitted");

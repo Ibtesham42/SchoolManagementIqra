@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { idField, isoDateSchema, optionalPhoneField, optionalTextField, versionField } from "@/modules/students/person.schemas";
 import { VEHICLE_DOCUMENT_TYPES } from "@/modules/settings/settings.schemas";
-import { canonicalLicence, canonicalRegistration } from "./transport-rules";
+import { canonicalLicence, canonicalRegistration, canonicalRouteCode } from "./transport-rules";
 
 export { VEHICLE_DOCUMENT_TYPES };
 
@@ -114,3 +114,76 @@ export const crewActiveSchema = z.object({ id: idField, version: versionField, i
 export type CreateCrewInput = z.infer<typeof createCrewSchema>;
 export type UpdateCrewInput = z.infer<typeof updateCrewSchema>;
 export type CrewActiveInput = z.infer<typeof crewActiveSchema>;
+
+// ─── Phase 7A-M4: fare slabs, routes, stops, allocations (O3–O6, O9) ────────────────────────────────────────────
+
+const MONEY = /^\d{1,8}(\.\d{1,2})?$/;
+const amount = z.string().trim().regex(MONEY, "Enter an amount like 1500 or 1500.50.");
+const optionalAmount = z
+  .string()
+  .trim()
+  .transform((v) => (v === "" ? null : v))
+  .pipe(z.string().regex(MONEY, "Enter an amount like 900 or 900.50.").nullable());
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const optionalTime = z
+  .string()
+  .trim()
+  .transform((v) => (v === "" ? null : v))
+  .pipe(z.string().regex(TIME, "Use a 24-hour time like 07:15.").nullable());
+const optionalId = z
+  .string()
+  .trim()
+  .transform((v) => (v === "" ? null : v))
+  .pipe(z.string().regex(PATH_ID, "Choose from the list.").nullable());
+const routeCode = z
+  .string()
+  .transform((v) => canonicalRouteCode(v) ?? `invalid:${v}`)
+  .pipe(z.string().regex(/^[A-Z0-9][A-Z0-9-]{0,19}$/, "Use letters, digits and hyphens (up to 20)."));
+const optionalSeatCap = z
+  .string()
+  .trim()
+  .transform((v) => (v === "" ? null : Number(v)))
+  .pipe(z.number("Enter a number of seats.").int("Whole seats only.").min(1, "At least 1 seat.").max(100, "At most 100 seats.").nullable());
+
+const slabFields = { name: line("slab name (e.g. Zone A)", 60), amount, oneWayAmount: optionalAmount };
+export const createFareSlabSchema = z.object({ academicSessionId: idField, ...slabFields }).strict();
+export const updateFareSlabSchema = z.object({ id: idField, version: versionField, ...slabFields }).strict();
+export const fareSlabActiveSchema = z.object({ id: idField, version: versionField, isActive: z.boolean() }).strict();
+export type CreateFareSlabInput = z.infer<typeof createFareSlabSchema>;
+export type UpdateFareSlabInput = z.infer<typeof updateFareSlabSchema>;
+export type FareSlabActiveInput = z.infer<typeof fareSlabActiveSchema>;
+
+const routeFields = { code: routeCode, name: line("route name", 80), vehicleId: optionalId, driverCrewId: optionalId, attendantCrewId: optionalId, seatCap: optionalSeatCap };
+export const createRouteSchema = z.object({ academicSessionId: idField, ...routeFields }).strict();
+export const updateRouteSchema = z.object({ id: idField, version: versionField, ...routeFields }).strict();
+export const routeActiveSchema = z.object({ id: idField, version: versionField, isActive: z.boolean() }).strict();
+export type CreateRouteInput = z.infer<typeof createRouteSchema>;
+export type UpdateRouteInput = z.infer<typeof updateRouteSchema>;
+export type RouteActiveInput = z.infer<typeof routeActiveSchema>;
+
+const stopFields = { name: line("stop name", 80), pickupTime: optionalTime, dropTime: optionalTime, fareSlabId: idField };
+export const createStopSchema = z.object({ routeId: idField, ...stopFields }).strict();
+export const updateStopSchema = z.object({ id: idField, version: versionField, ...stopFields }).strict();
+export const stopActiveSchema = z.object({ id: idField, version: versionField, isActive: z.boolean() }).strict();
+/** The route's stops in their new order (every stop of the route exactly once); the route version guards the list. */
+export const reorderStopsSchema = z
+  .object({ routeId: idField, version: versionField, stopIds: z.array(idField).min(1).max(100) })
+  .strict()
+  .refine((v) => new Set(v.stopIds).size === v.stopIds.length, { path: ["stopIds"], message: "Each stop once." });
+export type CreateStopInput = z.infer<typeof createStopSchema>;
+export type UpdateStopInput = z.infer<typeof updateStopSchema>;
+export type StopActiveInput = z.infer<typeof stopActiveSchema>;
+export type ReorderStopsInput = z.infer<typeof reorderStopsSchema>;
+
+export const TRANSPORT_MODES = ["BOTH", "PICKUP", "DROP"] as const;
+export const createAllocationSchema = z
+  .object({ studentId: idField, academicSessionId: idField, routeId: idField, stopId: idField, mode: z.enum(TRANSPORT_MODES, "Choose pick-up, drop or both."), startOn: isoDateSchema })
+  .strict();
+/** A route / stop / mode change from `changeOn`: the current allocation ends the day before; a new one starts (O4). */
+export const changeAllocationSchema = z
+  .object({ id: idField, version: versionField, routeId: idField, stopId: idField, mode: z.enum(TRANSPORT_MODES, "Choose pick-up, drop or both."), changeOn: isoDateSchema })
+  .strict();
+export const endAllocationSchema = z.object({ id: idField, version: versionField, endOn: isoDateSchema, reason: line("reason", 200) }).strict();
+export type CreateAllocationInput = z.infer<typeof createAllocationSchema>;
+export type ChangeAllocationInput = z.infer<typeof changeAllocationSchema>;
+export type EndAllocationInput = z.infer<typeof endAllocationSchema>;

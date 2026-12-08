@@ -11,6 +11,7 @@ import { formatSequence, nextSequenceBlock, sequenceKey } from "@/lib/sequence";
 import { lockSessionShared, sessionFacts } from "@/modules/academic/academic.tx";
 import { readFeeSettingsTx } from "@/modules/settings/settings.service";
 import { classEnrollments, enrollmentSummary, type EnrollmentSummary } from "@/modules/students/enrollment-reads.tx";
+import { resyncStudentChargesTx } from "@/modules/transport/allocation-sync.tx";
 import type { ConcessionInput } from "./fee-calc";
 import { billableInstallments, sessionGeneratesInvoices } from "./fee-rules";
 import { assertFeeRead, assertFeeSetupRead, authorizeFeeWrite } from "./fees.policy";
@@ -198,7 +199,7 @@ export async function cancelInvoice(ctx: AuthContext, input: CancelInvoiceInput)
       if (rows.length === 0) throw new NotFoundError("Invoice not found.");
       const inv = await tx.feeInvoice.findUniqueOrThrow({
         where: { id: input.id },
-        select: { version: true, paidAmount: true, status: true, academicSessionId: true, installmentId: true, _count: { select: { allocations: { where: { reversedAt: null } } } }, items: { where: { kind: "CHARGE" }, select: { charge: true } } },
+        select: { version: true, paidAmount: true, status: true, studentId: true, academicSessionId: true, installmentId: true, _count: { select: { allocations: { where: { reversedAt: null } } } }, items: { where: { kind: "CHARGE" }, select: { charge: true } } },
       });
       if (inv.version !== input.version) throw new ConflictError("This invoice was changed by someone else. Reload the page and try again.");
       // Review 5A-M4 M1: only while the session still generates invoices, so a cancelled invoice can always be re-issued
@@ -214,6 +215,12 @@ export async function cancelInvoice(ctx: AuthContext, input: CancelInvoiceInput)
       for (const { charge } of inv.items) {
         if (!charge || charge.deletedAt) continue;
         await tx.studentFeeCharge.update({ where: { id: charge.id }, data: { deletedAt: new Date(), version: { increment: 1 } } });
+        // Review 7A-M4 M-1: a TRANSPORT charge is never copied (its allocation or fare may have changed since issue);
+        // the transport sync below rebuilds it from the student's CURRENT allocations at the CURRENT fare.
+        if (charge.source === "TRANSPORT") {
+          dropped.push(charge.id);
+          continue;
+        }
         const e = await enrollmentSummary(tx, charge.studentId, charge.academicSessionId);
         const inst = await tx.feeInstallment.findUnique({ where: { id: charge.installmentId }, select: { id: true, dueOn: true } });
         if (!e || !inst || billableInstallments(e, [{ id: inst.id, dueOn: iso(inst.dueOn) }]).length === 0) {
@@ -226,6 +233,10 @@ export async function cancelInvoice(ctx: AuthContext, input: CancelInvoiceInput)
         });
         recreated.push(n.id);
       }
+      // Review 7A-M4 M-1: the installment is un-invoiced again, so re-sync the student's transport charges now (in this
+      // transaction, holding lockFeeSetup; the sync reads allocations without transport locks — plan §2.7 holds).
+      // Also bills an allocation made after this invoice was issued. Its own audit row records counts and amounts.
+      await resyncStudentChargesTx(tx, actorOf(ctx), inv.studentId, inv.academicSessionId);
       await audit(tx, actorOf(ctx), { action: "fee_invoice.cancel", entityType: "FeeInvoice", entityId: input.id, before: { status: inv.status }, after: { status: "CANCELLED", chargesRecreated: recreated, chargesDropped: dropped } });
     });
   } catch (e) {

@@ -1,5 +1,5 @@
 import { Prisma } from "@/generated/prisma/client";
-import type { Tx } from "@/lib/db";
+import type { prisma, Tx } from "@/lib/db";
 import { NotFoundError } from "@/lib/errors";
 import { seatsTaken, type Direction, type TransportMode } from "./transport-rules";
 
@@ -35,7 +35,7 @@ export async function lockRoutesTx(tx: Tx, routeIds: readonly string[]): Promise
  * Seats taken per route and direction: LIVE allocations whose enrollment is ACTIVE (leavers don't hold seats, §2.4).
  * Call with the routes locked so the count can't change underneath.
  */
-export async function seatsTakenTx(tx: Tx, routeIds: readonly string[]): Promise<Map<string, Record<Direction, number>>> {
+export async function seatsTakenTx(tx: Tx | typeof prisma, routeIds: readonly string[]): Promise<Map<string, Record<Direction, number>>> {
   const out = new Map<string, Record<Direction, number>>(routeIds.map((id) => [id, { PICKUP: 0, DROP: 0 }]));
   if (routeIds.length === 0) return out;
   const rows = await tx.$queryRaw<{ route_id: string; mode: TransportMode; n: number }[]>`

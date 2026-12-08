@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { formatDateOnly, todayInTimeZone } from "@/lib/format";
 import { permissionHolderIdsTx } from "@/modules/identity/permission-holders.tx";
-import { deliverStaff, type StaffNotificationDraft } from "@/modules/notifications/notifications.staff";
+import { deliverStaff, markStaffAlertsSent, sentStaffAlertKeys, type StaffNotificationDraft } from "@/modules/notifications/notifications.staff";
 import { getSchoolTimezone } from "@/modules/settings/settings.public";
 import { readTransportSettingsTx } from "@/modules/settings/settings.service";
 import { daysBetween, reachedThreshold } from "./transport-rules";
@@ -19,6 +19,10 @@ import { daysBetween, reachedThreshold } from "./transport-rules";
  * - One alert per document / licence per threshold reached (default 30 / 7 / 0 days, from settings): dedupe key
  *   `vehdoc:<documentId>:<threshold>` and `crewlic:<crewId>:<expiresOn>:<threshold>` (a renewed licence on the same
  *   crew row starts a new cycle). Re-runs on the same day — or later at the same threshold — insert nothing.
+ * - KI-115 (owner decision 2026-12-06): a stage is alerted once for good, not again when its notification row is
+ *   removed by the 90-day retention. Keys already in `staff_alert_marker` are skipped; new keys are delivered, then
+ *   recorded. With no recipient at all nothing is recorded, so the first holder still gets the alert later. A holder
+ *   who gains access after a stage was sent sees the item on the transport dashboard, not as an alert.
  * - Recipients: staff accounts holding `transport.read` at ALL (the same permission the inbox re-checks at read time).
  * - Bodies name the vehicle or the crew member and the date only — never a document or licence number. Warn only (O7).
  */
@@ -33,6 +37,8 @@ export interface TransportAlertResult {
   licencesDue: number;
   recipients: number;
   created: number;
+  /** Stages skipped because they were sent before (KI-115 markers). */
+  alreadySent: number;
   /** A query window was full (500): some items may wait for a later run. Logged by the cron route. */
   truncated: boolean;
 }
@@ -88,10 +94,13 @@ export async function runTransportDailyAlerts(now = new Date()): Promise<Transpo
     });
   }
 
-  const recipients = items.length ? await permissionHolderIdsTx(prisma, "transport.read") : [];
+  const sent = items.length ? await sentStaffAlertKeys(items.map((i) => i.key)) : new Set<string>();
+  const fresh = items.filter((i) => !sent.has(i.key));
+  const recipients = fresh.length ? await permissionHolderIdsTx(prisma, "transport.read") : [];
   let created = 0;
   for (const userId of recipients) {
-    created += await deliverStaff(items.map((i): StaffNotificationDraft => ({ userId, type: i.type, title: i.title, body: i.body, link: i.link, dedupeKey: i.key })));
+    created += await deliverStaff(fresh.map((i): StaffNotificationDraft => ({ userId, type: i.type, title: i.title, body: i.body, link: i.link, dedupeKey: i.key })));
   }
-  return { today, documentsDue: docs.length, licencesDue: licences.length, recipients: recipients.length, created, truncated };
+  if (recipients.length) await markStaffAlertsSent(fresh.map((i) => i.key));
+  return { today, documentsDue: docs.length, licencesDue: licences.length, recipients: recipients.length, created, alreadySent: sent.size, truncated };
 }

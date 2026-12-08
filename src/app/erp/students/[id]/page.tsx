@@ -19,6 +19,9 @@ import { PageHeader } from "@/components/erp/page-header";
 import { addressText, Facts, GENDER_LABEL, RELATION_LABEL, type Address, type PreviousSchool } from "../../admissions/parts";
 import { StudentStatusBadge } from "../parts";
 import { FamilyAccess } from "./family-access";
+import { StudentTransportCard } from "./transport-card";
+import { getStudentTransport } from "@/modules/transport/allocations.service";
+import { canAssignTransport, canReadTransport } from "@/modules/transport/transport.policy";
 
 export const metadata = { title: "Student" };
 
@@ -35,6 +38,7 @@ const SECTIONS = [
   ["guardians", "Guardians"],
   ["family", "Family access"],
   ["history", "Academic history"],
+  ["transport", "Transport"],
   ["documents", "Documents"],
   ["status", "Status history"],
 ] as const;
@@ -58,7 +62,9 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
   // Phase 6A-M3: parent portal accounts (School Admin / Super Admin).
   const [family, studentAccount] = canManageFamilyAccess(ctx) ? await Promise.all([getFamilyAccess(ctx, s.id), getStudentAccount(ctx, s.id)]) : [null, null];
   const timeZone = family ? await getSchoolTimezone() : undefined;
-  const shownSections = SECTIONS.filter(([key]) => (key !== "documents" || s.documents !== null) && (key !== "family" || family !== null));
+  // Phase 7A-M4: the Transport section, for staff who can read transport (the transport service re-checks).
+  const transport = canReadTransport(ctx) ? await getStudentTransport(ctx, s.id) : null;
+  const shownSections = SECTIONS.filter(([key]) => (key !== "documents" || s.documents !== null) && (key !== "family" || family !== null) && (key !== "transport" || transport !== null));
 
   return (
     <div className="mx-auto grid max-w-5xl gap-4">
@@ -261,6 +267,8 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
           </ul>
         </CardContent>
       </Card>
+
+      {transport && <StudentTransportCard allocations={transport} canAssign={canAssignTransport(ctx)} />}
 
       {s.documents !== null && (
         <Card id="documents">

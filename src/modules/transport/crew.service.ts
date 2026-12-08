@@ -6,7 +6,7 @@ import { stripDocumentImageMetadata } from "@/lib/images/photo";
 import type { AuthContext } from "@/lib/rbac/authorize";
 import { detectFileType } from "@/lib/storage/file-types";
 import { discardUpload, prepareUpload, readStoredFile, recordUpload, retireStoredFile, type PreparedUpload } from "@/modules/files/files.service";
-import { crewEligibleEmployeesTx, lockEligibleCrewEmployee } from "@/modules/hr/hr.tx";
+import { crewEligibleEmployeesTx, ELIGIBLE_TRANSPORT_CREW_EMPLOYEE, lockEligibleCrewEmployee } from "@/modules/hr/hr.tx";
 import { maskLicence } from "./transport-rules";
 import { assertTransportManage, assertTransportRead, canSeeLicence } from "./transport.policy";
 import type { CrewActiveInput, CreateCrewInput, UpdateCrewInput } from "./transport.schemas";
@@ -47,7 +47,8 @@ const CREW_SELECT = {
   licenceFileId: true,
   isActive: true,
   version: true,
-  employee: { select: { fullName: true, employeeCode: true, workPhone: true } },
+  // KI-114: status and staff type are read only to flag staff crew who are no longer eligible (never shown as such).
+  employee: { select: { fullName: true, employeeCode: true, workPhone: true, employmentStatus: true, staffType: true, deletedAt: true } },
 } as const;
 type CrewRow = {
   id: string;
@@ -61,7 +62,7 @@ type CrewRow = {
   licenceFileId: string | null;
   isActive: boolean;
   version: number;
-  employee: { fullName: string; employeeCode: string; workPhone: string | null } | null;
+  employee: { fullName: string; employeeCode: string; workPhone: string | null; employmentStatus: string; staffType: string; deletedAt: Date | null } | null;
 };
 
 /** The shape every caller gets: display name and contact resolved; licence masked unless the caller may see it. */
@@ -80,6 +81,8 @@ export function toCrewView(r: CrewRow, fullLicence: boolean) {
     hasLicenceScan: r.licenceFileId !== null,
     isActive: r.isActive,
     version: r.version,
+    /** KI-114: a staff crew member who left, was removed or became teaching staff (route assignment refuses them). */
+    staffIneligible: r.employee !== null && (r.employee.deletedAt !== null || r.employee.employmentStatus !== ELIGIBLE_TRANSPORT_CREW_EMPLOYEE.employmentStatus || r.employee.staffType !== ELIGIBLE_TRANSPORT_CREW_EMPLOYEE.staffType),
   };
 }
 export type CrewView = ReturnType<typeof toCrewView>;

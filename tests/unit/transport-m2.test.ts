@@ -200,8 +200,18 @@ describe("crew view: the licence number is masked unless the caller may see it",
     expect(JSON.stringify(masked)).not.toContain("licenceFileId");
   });
   it("a staff member's name and work phone come from the directory tier", () => {
-    const v = toCrewView({ ...row, employeeId: "e1", externalName: null, externalPhone: null, employee: { fullName: "Demo Staff", employeeCode: "EMP-1", workPhone: "9000000001" } }, false);
-    expect(v).toMatchObject({ kind: "EMPLOYEE", name: "Demo Staff", phone: "9000000001", employeeCode: "EMP-1" });
+    const staff = { fullName: "Demo Staff", employeeCode: "EMP-1", workPhone: "9000000001", employmentStatus: "ACTIVE", staffType: "NON_TEACHING", deletedAt: null };
+    const v = toCrewView({ ...row, employeeId: "e1", externalName: null, externalPhone: null, employee: staff }, false);
+    expect(v).toMatchObject({ kind: "EMPLOYEE", name: "Demo Staff", phone: "9000000001", employeeCode: "EMP-1", staffIneligible: false });
+    expect(JSON.stringify(v)).not.toMatch(/employmentStatus|staffType/);
+  });
+  it("KI-114: a staff crew member who left, was removed or became teaching staff is flagged; external crew never", () => {
+    const base = { ...row, employeeId: "e1", externalName: null, externalPhone: null };
+    const staff = { fullName: "Demo Staff", employeeCode: "EMP-1", workPhone: null, employmentStatus: "ACTIVE", staffType: "NON_TEACHING", deletedAt: null as Date | null };
+    expect(toCrewView({ ...base, employee: { ...staff, employmentStatus: "LEFT" } }, false).staffIneligible).toBe(true);
+    expect(toCrewView({ ...base, employee: { ...staff, staffType: "TEACHING" } }, false).staffIneligible).toBe(true);
+    expect(toCrewView({ ...base, employee: { ...staff, deletedAt: new Date() } }, false).staffIneligible).toBe(true);
+    expect(toCrewView(row, false).staffIneligible).toBe(false);
   });
 });
 

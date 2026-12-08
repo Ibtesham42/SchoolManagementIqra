@@ -37,6 +37,27 @@ export default async function TransportPage() {
           </Link>
         ))}
       </div>
+      {d.ineligibleCrew.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <h2>Crew no longer eligible</h2>
+            </CardTitle>
+            <CardDescription>These staff members left, were removed or became teaching staff. They can&apos;t be assigned to a route; deactivate them or replace them on their routes.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="grid gap-1 text-sm">
+              {d.ineligibleCrew.map((c) => (
+                <li key={c.id}>
+                  <Link href={`/erp/transport/crew/${encodeURIComponent(c.id)}`} className="inline-flex min-h-11 items-center underline">
+                    {c.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
 
       <Card id="attention">
         <CardHeader>

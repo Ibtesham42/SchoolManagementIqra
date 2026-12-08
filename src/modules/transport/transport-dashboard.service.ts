@@ -4,6 +4,7 @@ import { todayInTimeZone } from "@/lib/format";
 import type { AuthContext } from "@/lib/rbac/authorize";
 import { getSchoolTimezone } from "@/modules/settings/settings.public";
 import { canEditTransportSettings, readTransportSettingsTx } from "@/modules/settings/settings.service";
+import { ELIGIBLE_TRANSPORT_CREW_EMPLOYEE } from "@/modules/hr/hr.tx";
 import { expiryState, type ExpiryState } from "./transport-rules";
 import { assertTransportRead } from "./transport.policy";
 
@@ -34,7 +35,7 @@ export async function getTransportDashboard(ctx: AuthContext) {
   const window = Math.max(...settings.alertDays);
   const horizon = plusDays(today, window);
 
-  const [vehicles, crewActive, docs, licences] = await Promise.all([
+  const [vehicles, crewActive, docs, licences, ineligible] = await Promise.all([
     prisma.transportVehicle.groupBy({ by: ["status"], where: { deletedAt: null }, _count: { _all: true } }),
     prisma.transportCrew.count({ where: { isActive: true } }),
     prisma.vehicleDocument.findMany({
@@ -48,6 +49,13 @@ export async function getTransportDashboard(ctx: AuthContext) {
       orderBy: { licenceExpiresOn: "asc" },
       take: 200,
       select: { id: true, role: true, licenceExpiresOn: true, externalName: true, employee: { select: { fullName: true } } },
+    }),
+    // KI-114: active staff crew whose employee record is no longer ACTIVE + NON_TEACHING (left, removed, teaching).
+    prisma.transportCrew.findMany({
+      where: { isActive: true, employeeId: { not: null }, NOT: { employee: { is: { ...ELIGIBLE_TRANSPORT_CREW_EMPLOYEE } } } },
+      orderBy: { createdAt: "asc" },
+      take: 100,
+      select: { id: true, role: true, employee: { select: { fullName: true } } },
     }),
   ]);
 
@@ -83,6 +91,7 @@ export async function getTransportDashboard(ctx: AuthContext) {
     mandatoryDocTypes: settings.mandatoryDocTypes,
     vehicles: { active: count("ACTIVE"), outOfService: count("OUT_OF_SERVICE"), retired: count("RETIRED") },
     crewActive,
+    ineligibleCrew: ineligible.map((c) => ({ id: c.id, role: c.role, name: c.employee?.fullName ?? "" })),
     expiring,
     missing,
   };
