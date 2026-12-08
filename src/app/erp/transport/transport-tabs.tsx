@@ -1,15 +1,17 @@
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 
-export type TransportTab = "overview" | "routes" | "allocations" | "slabs" | "vehicles" | "crew" | "settings";
+export type TransportTab = "overview" | "routes" | "allocations" | "reports" | "rollover" | "slabs" | "vehicles" | "crew" | "settings";
 
 /** Section navigation for /erp/transport (links, not ARIA tabs: each is its own page). */
-/** `manage` = may edit transport settings (shows the Settings tab). */
-export function TransportTabs({ current, manage }: { current: TransportTab; manage: boolean }) {
+/** `manage` = may edit transport settings (shows the Settings tab); `rollover` = transport.manage (shows Rollover). */
+export function TransportTabs({ current, manage, rollover = false }: { current: TransportTab; manage: boolean; rollover?: boolean }) {
   const tabs: { key: TransportTab; href: string; label: string }[] = [
     { key: "overview", href: "/erp/transport", label: "Overview" },
     { key: "routes", href: "/erp/transport/routes", label: "Routes" },
     { key: "allocations", href: "/erp/transport/allocations", label: "Students" },
+    { key: "reports", href: "/erp/transport/reports", label: "Reports" },
+    ...(rollover ? [{ key: "rollover" as const, href: "/erp/transport/rollover", label: "Next session" }] : []),
     { key: "slabs", href: "/erp/transport/slabs", label: "Fares" },
     { key: "vehicles", href: "/erp/transport/vehicles", label: "Vehicles" },
     { key: "crew", href: "/erp/transport/crew", label: "Crew" },

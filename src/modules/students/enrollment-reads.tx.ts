@@ -1,3 +1,4 @@
+import { Prisma } from "@/generated/prisma/client";
 import type { prisma, Tx } from "@/lib/db";
 import { normalizeName } from "./person-fields";
 
@@ -178,4 +179,35 @@ export async function lockStudentShared(tx: Tx, studentId: string): Promise<bool
   await tx.$queryRaw`SELECT set_config('lock_timeout', '5s', true) AS lock_timeout`;
   const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM student WHERE id = ${studentId} AND deleted_at IS NULL FOR SHARE`;
   return rows.length > 0;
+}
+
+/**
+ * Phase 7A-M5 (O10 transport rollover): for each student, the CONFIRMED promotion decision of `fromSessionId` and the
+ * next-session enrollment it created. Read-only, no authorization (the transport caller holds transport.manage ALL).
+ * Ids, status and dates only. Students without a confirmed decision are absent.
+ */
+export async function promotionOutcomes(db: Db, fromSessionId: string, studentIds: readonly string[]): Promise<Map<string, { decision: "PROMOTE" | "DETAIN" | "LEAVE"; to: { academicSessionId: string; status: string; enrolledOn: string } | null }>> {
+  const out = new Map<string, { decision: "PROMOTE" | "DETAIN" | "LEAVE"; to: { academicSessionId: string; status: string; enrolledOn: string } | null }>();
+  for (let i = 0; i < studentIds.length; i += 1000) {
+    const rows = await db.promotionDecision.findMany({
+      where: { academicSessionId: fromSessionId, status: "CONFIRMED", fromEnrollment: { studentId: { in: studentIds.slice(i, i + 1000) }, student: { deletedAt: null } } },
+      select: { decision: true, fromEnrollment: { select: { studentId: true } }, toEnrollment: { select: { academicSessionId: true, status: true, enrolledOn: true } } },
+    });
+    for (const r of rows) {
+      out.set(r.fromEnrollment.studentId, { decision: r.decision, to: r.toEnrollment ? { academicSessionId: r.toEnrollment.academicSessionId, status: r.toEnrollment.status, enrolledOn: r.toEnrollment.enrolledOn.toISOString().slice(0, 10) } : null });
+    }
+  }
+  return out;
+}
+
+/**
+ * Phase 7A-M5 (rollover batches): `lockStudentShared` for many students in ONE statement, in id order (the same lock,
+ * so the same serialization with `changeStudentStatus`). Returns the ids that exist and are not soft-deleted.
+ */
+export async function lockStudentsShared(tx: Tx, studentIds: readonly string[]): Promise<Set<string>> {
+  if (studentIds.length === 0) return new Set();
+  await tx.$queryRaw`SELECT set_config('lock_timeout', '5s', true) AS lock_timeout`;
+  const ids = [...new Set(studentIds)].sort();
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM student WHERE id IN (${Prisma.join(ids)}) AND deleted_at IS NULL ORDER BY id FOR SHARE`;
+  return new Set(rows.map((r) => r.id));
 }

@@ -76,3 +76,11 @@ export const OPENING_TEMPLATE_MESSAGES: Record<ExportCode, string> = {
   forbidden: "You don't have permission to import previous dues, or the request didn't come from this site.",
   invalid: "Choose the academic session and the class again, then download the template.",
 };
+
+/** Phase 7A-M5: transport report CSVs. */
+export const TRANSPORT_REPORT_EXPORT_MESSAGES: Record<ExportCode, string> = {
+  ...EXPORT_MESSAGES,
+  too_many: "This report has more than 5,000 rows, so it can't be exported in one file.",
+  forbidden: "You don't have permission to export this transport report, or the request didn't come from this site.",
+  invalid: "Choose the academic session again and retry the export.",
+};

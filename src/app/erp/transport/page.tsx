@@ -2,14 +2,17 @@ import Link from "next/link";
 import { requireAuth } from "@/lib/auth/context";
 import { canEditTransportSettings } from "@/modules/settings/settings.service";
 import { formatDateOnly } from "@/lib/format";
+import { listLeaverAllocations } from "@/modules/transport/allocations.service";
+import { transportSessions } from "@/modules/transport/routes.service";
 import { getTransportDashboard } from "@/modules/transport/transport-dashboard.service";
 import { canManageTransport, canReadTransport } from "@/modules/transport/transport.policy";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { NotPermitted } from "@/components/erp/not-permitted";
 import { PageHeader } from "@/components/erp/page-header";
 import { daysText, DOC_TYPE_SHORT, EXPIRY_LABEL } from "./labels";
-import { TransportTabs } from "./transport-tabs";
+import { pickSession, TransportTabs } from "./transport-tabs";
 
 export const metadata = { title: "Transport" };
 
@@ -17,13 +20,16 @@ export const metadata = { title: "Transport" };
 export default async function TransportPage() {
   const ctx = await requireAuth();
   if (!canReadTransport(ctx)) return <NotPermitted />;
-  const d = await getTransportDashboard(ctx);
+  const [d, sessions] = await Promise.all([getTransportDashboard(ctx), transportSessions(ctx)]);
+  const current = pickSession(sessions, undefined);
+  // 7A-M5: students who left but still have a LIVE allocation in the current session (they no longer hold a seat).
+  const leavers = current ? (await listLeaverAllocations(ctx, current.id)).length : 0;
   const title = (t: string) => (t in DOC_TYPE_SHORT ? DOC_TYPE_SHORT[t as keyof typeof DOC_TYPE_SHORT] : t);
 
   return (
     <div className="mx-auto grid max-w-5xl gap-4">
       <PageHeader title="Transport" description="School vehicles, their documents and the transport crew." />
-      <TransportTabs current="overview" manage={canEditTransportSettings(ctx)} />
+      <TransportTabs current="overview" manage={canEditTransportSettings(ctx)} rollover={canManageTransport(ctx)} />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           { label: "Vehicles in service", value: d.vehicles.active, href: "/erp/transport/vehicles" },
@@ -37,6 +43,16 @@ export default async function TransportPage() {
           </Link>
         ))}
       </div>
+      {leavers > 0 && current && (
+        <Alert role="status">
+          <AlertDescription>
+            {leavers} student{leavers === 1 ? "" : "s"} left {current.name} but still {leavers === 1 ? "has" : "have"} transport.{" "}
+            <Link href={`/erp/transport/reports?session=${current.id}`} className="inline-flex min-h-11 items-center underline pointer-fine:min-h-0">
+              End their transport
+            </Link>
+          </AlertDescription>
+        </Alert>
+      )}
       {d.ineligibleCrew.length > 0 && (
         <Card>
           <CardHeader>

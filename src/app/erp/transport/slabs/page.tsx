@@ -26,7 +26,7 @@ export default async function FareSlabsPage({ searchParams }: { searchParams: Pr
   return (
     <div className="mx-auto grid max-w-4xl gap-4">
       <PageHeader title="Transport fares" description="Fare slabs (zones). Each stop belongs to one slab; the amount is charged on every installment the student travels." />
-      <TransportTabs current="slabs" manage={canEditTransportSettings(ctx)} />
+      <TransportTabs current="slabs" manage={canEditTransportSettings(ctx)} rollover={canManageTransport(ctx)} />
       <SessionPicker sessions={sessions} current={session?.id ?? ""} action="/erp/transport/slabs" />
       {!session ? (
         <Alert>

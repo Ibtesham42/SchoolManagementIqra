@@ -46,7 +46,7 @@ export default async function CrewPage({ searchParams }: { searchParams: Promise
           ) : undefined
         }
       />
-      <TransportTabs current="crew" manage={canEditTransportSettings(ctx)} />
+      <TransportTabs current="crew" manage={canEditTransportSettings(ctx)} rollover={canManageTransport(ctx)} />
       <p className="text-sm">
         <Link href={all ? "/erp/transport/crew" : "/erp/transport/crew?all=1"} className="inline-flex min-h-11 items-center underline">
           {all ? "Hide inactive" : "Show inactive too"}

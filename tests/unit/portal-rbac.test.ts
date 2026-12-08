@@ -133,6 +133,7 @@ const ROWS: Row[] = [
   { route: "fees/receipts/[id]/pdf", method: "GET", params: (s) => ({ id: s }) },
   // Valid filters, so the permission check itself is exercised (bad filters are refused before it, identically for every id).
   { route: "fees/reports/[name]/export", method: "POST", params: () => ({ name: "defaulters" }), body: () => `academicSessionId=${ID}&minDays=1` },
+  { route: "transport/reports/[name]/export", method: "POST", params: () => ({ name: "utilization" }), body: () => `academicSessionId=${ID}` },
   { route: "admissions/[id]/documents", method: "POST", params: () => ({ id: ID }), body: () => "type=OTHER" },
   { route: "employees/[id]/documents", method: "POST", params: () => ({ id: ID }), body: () => "type=OTHER" },
   { route: "fees/opening-balances/template", method: "POST", params: () => ({}), body: () => `academicSessionId=${ID}&classId=${ID}&format=csv` },
@@ -191,7 +192,8 @@ describe("HTTP-level IDOR rows: every /api/v1 route refuses portal accounts, ide
   for (const kind of ["PARENT", "STUDENT"] as const) {
     for (const row of ROWS) {
       it(`${kind} × ${row.method} ${row.route}`, async () => {
-        current = portalCtx(kind);
+        // One synthetic user per row, so export rows don't share a rate-limit bucket (10 per 10 min) across the table.
+        current = { ...portalCtx(kind), userId: `u-${kind}-${row.method}-${row.route}` };
         dbTouches = [];
         const own = await call(row, OWN);
         const other = await call(row, OTHER);

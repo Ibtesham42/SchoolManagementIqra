@@ -56,7 +56,7 @@ export default async function CrewMemberPage({ params, searchParams }: { params:
         </Link>
       </p>
       <PageHeader title={c.name} description={`${CREW_ROLE_LABEL[c.role]} · ${c.kind === "EMPLOYEE" ? `staff ${c.employeeCode}` : c.agency ? `agency: ${c.agency}` : "external"}${c.isActive ? "" : " · inactive"}`} />
-      <TransportTabs current="crew" manage={canEditTransportSettings(ctx)} />
+      <TransportTabs current="crew" manage={canEditTransportSettings(ctx)} rollover={canManageTransport(ctx)} />
 
       <Card>
         <CardHeader>

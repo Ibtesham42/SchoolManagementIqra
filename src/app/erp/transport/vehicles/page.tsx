@@ -38,7 +38,7 @@ export default async function VehiclesPage({ searchParams }: { searchParams: Pro
           ) : undefined
         }
       />
-      <TransportTabs current="vehicles" manage={canEditTransportSettings(ctx)} />
+      <TransportTabs current="vehicles" manage={canEditTransportSettings(ctx)} rollover={canManageTransport(ctx)} />
       <p className="text-sm">
         <Link href={all ? "/erp/transport/vehicles" : "/erp/transport/vehicles?all=1"} className="inline-flex min-h-11 items-center underline">
           {all ? "Hide retired vehicles" : "Show retired vehicles too"}

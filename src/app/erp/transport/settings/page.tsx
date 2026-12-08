@@ -1,7 +1,7 @@
 import { requireAuth } from "@/lib/auth/context";
 import { transportExpiryContext, transportSettingsForEditor } from "@/modules/transport/transport-dashboard.service";
 import { canEditTransportSettings } from "@/modules/settings/settings.service";
-import { canReadTransport } from "@/modules/transport/transport.policy";
+import { canManageTransport, canReadTransport } from "@/modules/transport/transport.policy";
 import { Card, CardContent } from "@/components/ui/card";
 import { NotPermitted } from "@/components/erp/not-permitted";
 import { PageHeader } from "@/components/erp/page-header";
@@ -19,7 +19,7 @@ export default async function TransportSettingsPage() {
   return (
     <div className="mx-auto grid max-w-3xl gap-4">
       <PageHeader title="Transport settings" description="Required vehicle documents and when to warn before documents and licences expire." />
-      <TransportTabs current="settings" manage />
+      <TransportTabs current="settings" manage rollover={canManageTransport(ctx)} />
       <Card>
         <CardContent className="pt-6">
           <TransportSettingsForm mandatory={exp.mandatoryDocTypes} alertDays={exp.alertDays} />

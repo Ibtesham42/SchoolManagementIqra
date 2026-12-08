@@ -5,7 +5,7 @@ import { canEditTransportSettings } from "@/modules/settings/settings.service";
 import { getStudentTransport, listLeaverAllocations, searchStudentsForTransport } from "@/modules/transport/allocations.service";
 import { transportExpiryContext } from "@/modules/transport/transport-dashboard.service";
 import { routeChoices, transportSessions } from "@/modules/transport/routes.service";
-import { canAssignTransport, canReadTransport } from "@/modules/transport/transport.policy";
+import { canAssignTransport, canManageTransport, canReadTransport } from "@/modules/transport/transport.policy";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -40,7 +40,7 @@ export default async function AllocationsPage({ searchParams }: { searchParams: 
   return (
     <div className="mx-auto grid max-w-4xl gap-4">
       <PageHeader title="Student transport" description="Give a student a seat on a route, change the route or stop, or end transport. Transport fees follow automatically on invoices not issued yet." />
-      <TransportTabs current="allocations" manage={canEditTransportSettings(ctx)} />
+      <TransportTabs current="allocations" manage={canEditTransportSettings(ctx)} rollover={canManageTransport(ctx)} />
       <SessionPicker sessions={sessions} current={session?.id ?? ""} action="/erp/transport/allocations" />
       {!session ? (
         <Alert>

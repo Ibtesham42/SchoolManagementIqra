@@ -221,7 +221,7 @@ Students, HR and fees never import a Phase 7 module.
 
 **Leavers (pull-based, no reverse dependency):**
 - Capacity counts exclude non-ACTIVE enrollments.
-- The transport dashboard lists "allocated students who have left" with a one-tap end.
+- The transport dashboard lists "allocated students who have left" with a one-tap end. *As built (7A-M5): "left" = enrollment status LEFT (promoted / detained students at session end are not leavers; neither holds a seat); the Reports tab ends them all at once on each leaving date.*
 - The TC clearance check shows any live allocation and open loans.
 - The library lists open loans of leavers and of staff who left.
 
@@ -261,7 +261,7 @@ Students, HR and fees never import a Phase 7 module.
 | Allocation create / change / end | student row FOR SHARE (students helper; serializes with `changeStudentStatus`) → route rows FOR UPDATE ORDER BY id → allocation row FOR UPDATE → **fees: `lockFeeSetup`** → charge sync. Fees never takes transport locks, so taking `lockFeeSetup` after transport locks can't deadlock. Update the `fees.tx.ts` comment ("first among fee locks") |
 | Fare-slab amount change | slab row FOR UPDATE → affected allocations (read) → `lockFeeSetup` → sync per student |
 | Route vehicle / cap change | route row FOR UPDATE → seat count |
-| Rollover to the next session | target routes FOR UPDATE ORDER BY id → per student: as allocation (batched ≤ 200 per transaction) |
+| Rollover to the next session | per batch: students FOR SHARE (id order) → target session SHARE → all target routes FOR UPDATE ORDER BY id → re-plan → per student: create + charge sync (`lockFeeSetup`). *As built (7A-M5): 25 students per transaction, so the fee-setup lock is held for seconds, not tens of seconds* |
 | Library issue (1..n copies) | borrower advisory lock → copy rows FOR UPDATE ORDER BY id → loan inserts |
 | Library return / lost / damaged | copy row FOR UPDATE → loan row FOR UPDATE → fine row insert → (student fine and O12) `lockFeeSetup` → LIBRARY charge |
 | Fine waive | fine row FOR UPDATE → (if charged and not invoiced) `lockFeeSetup` → soft-delete charge; if invoiced → refused (KI) |
@@ -620,7 +620,7 @@ Visual specs (desk screen, allocation flow, stock card, certificate preview, inb
 | R4 | Certificate forgery or duplicate serials | HMAC verification codes (ADR-031), public verify page, gap-free serials, one live TC, maker-checker, revocation on cancel / duplicate |
 | R5 | TC withheld unlawfully, or issued with dues unknowingly | Warn-not-block default, visible clearance panel, acknowledgement, school confirms its legal position (O22) |
 | R6 | Stock drift / negative stock | Row locks + CHECK ≥ 0 + append-only movements + reconciliation; KI-106 noted (role can bypass) |
-| R7 | Lock contention on the global `lockFeeSetup` (allocation days, invoice runs) | Short transactions, `lock_timeout` 5 s → "busy, retry"; bulk rollover batched ≤ 200; measured on Test |
+| R7 | Lock contention on the global `lockFeeSetup` (allocation days, invoice runs) | Short transactions, `lock_timeout` 5 s → "busy, retry"; bulk rollover batched (25 per transaction as built, 7A-M5); measured on Test |
 | R8 | Personal data leaks in operations lists (guardian phones, licence numbers, staff phones) | Column whitelists, print views without CSV, licence masking, export gate audit, no DOB / address in manifests |
 | R9 | **Non-Latin text on certificates** (KI-051) | Templates WinAnsi-only today; a bundled Unicode font is a separate dependency / licence review (question 6); until then names must be entered in Latin script for PDFs |
 | R10 | Public `/verify` hammered (Neon compute, enumeration) | Local limiter before the DB, malformed codes rejected offline, LRU cache, ~60-bit codes (ADR-031) |

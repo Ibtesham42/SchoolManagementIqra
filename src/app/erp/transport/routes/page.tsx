@@ -39,7 +39,7 @@ export default async function RoutesPage({ searchParams }: { searchParams: Promi
           ) : undefined
         }
       />
-      <TransportTabs current="routes" manage={canEditTransportSettings(ctx)} />
+      <TransportTabs current="routes" manage={canEditTransportSettings(ctx)} rollover={canManageTransport(ctx)} />
       <SessionPicker sessions={sessions} current={session?.id ?? ""} action="/erp/transport/routes" />
       {!session ? (
         <Alert>

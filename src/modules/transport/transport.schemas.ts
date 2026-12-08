@@ -187,3 +187,19 @@ export const endAllocationSchema = z.object({ id: idField, version: versionField
 export type CreateAllocationInput = z.infer<typeof createAllocationSchema>;
 export type ChangeAllocationInput = z.infer<typeof changeAllocationSchema>;
 export type EndAllocationInput = z.infer<typeof endAllocationSchema>;
+
+// ── Phase 7A-M5: rollover, leavers, reports ──
+
+export const rolloverSchema = z.object({ fromSessionId: idField, toSessionId: idField, startOn: optionalDate }).strict();
+export type RolloverInput = z.infer<typeof rolloverSchema>;
+
+/** End every listed leaver's allocation on their leaving date (≤ 200 ids, each with its version). */
+export const endLeaversSchema = z
+  .object({ academicSessionId: idField, items: z.array(z.object({ id: idField, version: versionField }).strict()).min(1, "Choose at least one student.").max(200) })
+  .strict();
+export type EndLeaversInput = z.infer<typeof endLeaversSchema>;
+
+export const TRANSPORT_REPORTS = ["utilization", "stops", "reconciliation", "leavers", "documents"] as const;
+export type TransportReportName = (typeof TRANSPORT_REPORTS)[number];
+export const transportReportQuerySchema = z.object({ report: z.enum(TRANSPORT_REPORTS), academicSessionId: idField }).strict();
+export type TransportReportQuery = z.infer<typeof transportReportQuerySchema>;

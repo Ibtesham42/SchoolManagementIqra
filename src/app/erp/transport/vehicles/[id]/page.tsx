@@ -70,7 +70,7 @@ export default async function VehiclePage({ params, searchParams }: { params: Pr
           ) : undefined
         }
       />
-      <TransportTabs current="vehicles" manage={canEditTransportSettings(ctx)} />
+      <TransportTabs current="vehicles" manage={canEditTransportSettings(ctx)} rollover={canManageTransport(ctx)} />
 
       <Card>
         <CardHeader>

@@ -9,7 +9,7 @@ import { canReadGuardianContacts, primaryGuardianContacts } from "@/modules/stud
 import { resyncStudentChargesTx } from "./allocation-sync.tx";
 import { directionsOf, fullDirections, seatLimit, type Direction, type TransportMode } from "./transport-rules";
 import { assertTransportAssign, assertTransportRead, canAssignTransport, canManageTransport } from "./transport.policy";
-import type { ChangeAllocationInput, CreateAllocationInput, EndAllocationInput } from "./transport.schemas";
+import type { ChangeAllocationInput, CreateAllocationInput, EndAllocationInput, EndLeaversInput } from "./transport.schemas";
 import { lockRoutesTx, seatsTakenTx, setLockTimeout } from "./transport.tx";
 
 /**
@@ -142,11 +142,15 @@ export async function routeManifest(ctx: AuthContext, routeId: string) {
   };
 }
 
-/** Plan §2.4 (pull-based): LIVE allocations of students whose enrollment is no longer ACTIVE — end them in one tap. */
+/**
+ * Plan §2.4 (pull-based): LIVE allocations of students who LEFT during the session — end them in one tap (or all at
+ * once, `endLeaverAllocations`). 7A-M5: only enrollment status LEFT; PROMOTED / DETAINED enrollments (session end) are
+ * not leavers — the next session gets its own allocations (rollover), and none of them holds a seat (ACTIVE only).
+ */
 export async function listLeaverAllocations(ctx: AuthContext, academicSessionId: string) {
   assertTransportRead(ctx);
   const rows = await prisma.studentTransport.findMany({
-    where: { academicSessionId, status: "LIVE", enrollment: { status: { not: "ACTIVE" } } },
+    where: { academicSessionId, status: "LIVE", enrollment: { status: "LEFT" } },
     orderBy: { startOn: "asc" },
     take: 200,
     select: { id: true, studentId: true, version: true, startOn: true, route: { select: { code: true } }, enrollment: { select: { status: true, leftOn: true } } },
@@ -264,6 +268,15 @@ export async function changeAllocation(ctx: AuthContext, input: ChangeAllocation
 
 export async function endAllocation(ctx: AuthContext, input: EndAllocationInput) {
   assertTransportAssign(ctx);
+  return endAllocationTx(ctx, input, false);
+}
+
+/**
+ * `leaver` (7A-M5 review L-1): the bulk leaver end. Under the student lock it re-checks that the enrollment is still LEFT
+ * (a readmission between the list and the click must not end transport) and takes the end date from the leaving date
+ * read there, clamped to [start, session end]; `input.endOn` is ignored.
+ */
+async function endAllocationTx(ctx: AuthContext, input: EndAllocationInput, leaver: boolean) {
   try {
     return await prisma.$transaction(async (tx) => {
       await setLockTimeout(tx);
@@ -276,6 +289,12 @@ export async function endAllocation(ctx: AuthContext, input: EndAllocationInput)
       const s = await sessionFacts(tx, peek.academicSessionId);
       await lockRoutesTx(tx, [peek.routeId]);
       const a = await lockAllocation(tx, input.id, input.version);
+      if (leaver) {
+        const e = await enrollmentSummary(tx, a.studentId, a.academicSessionId);
+        if (!e || e.status !== "LEFT") throw new ConflictError("This student is no longer marked as left.");
+        const left = e.leftOn ?? iso(s.endDate);
+        input = { ...input, endOn: left < iso(a.startOn) ? iso(a.startOn) : left > iso(s.endDate) ? iso(s.endDate) : left };
+      }
       if (input.endOn < iso(a.startOn)) throw new ValidationError("The end date can't be before the start date.", [{ path: "endOn", message: "Before the start." }]);
       if (input.endOn > iso(s.endDate)) throw new ValidationError(`Choose a date inside ${s.name}.`, [{ path: "endOn", message: "After the session." }]);
       await tx.studentTransport.update({ where: { id: a.id }, data: { status: "ENDED", endOn: asDate(input.endOn), endedAt: new Date(), endedById: ctx.userId, endedReason: input.reason, version: { increment: 1 } } });
@@ -287,4 +306,32 @@ export async function endAllocation(ctx: AuthContext, input: EndAllocationInput)
   } catch (e) {
     return fail(e);
   }
+}
+
+/**
+ * Phase 7A-M5 — end the listed leavers' allocations, each on the student's leaving date (never before its start, never
+ * after the session), with the reason "Left the school". One transaction per allocation through `endAllocation`, so
+ * each is locked, audited and fee-synced exactly as a single end, and one failure doesn't undo the others. Only
+ * allocations of this session whose enrollment is LEFT are ended; anything else is reported, not ended.
+ */
+export async function endLeaverAllocations(ctx: AuthContext, input: EndLeaversInput): Promise<{ ended: number; failed: { id: string; message: string }[] }> {
+  assertTransportAssign(ctx);
+  const rows = await prisma.studentTransport.findMany({ where: { id: { in: input.items.map((i) => i.id) }, academicSessionId: input.academicSessionId }, select: { id: true } });
+  const inSession = new Set(rows.map((r) => r.id));
+  let ended = 0;
+  const failed: { id: string; message: string }[] = [];
+  for (const item of input.items) {
+    if (!inSession.has(item.id)) {
+      failed.push({ id: item.id, message: "Not an allocation of this session." });
+      continue;
+    }
+    try {
+      // LEFT and the leaving date are checked inside the locked transaction (review L-1); endOn is replaced there.
+      await endAllocationTx(ctx, { id: item.id, version: item.version, endOn: "1970-01-01", reason: "Left the school" }, true);
+      ended += 1;
+    } catch (e) {
+      failed.push({ id: item.id, message: e instanceof Error && "status" in e ? e.message : "Could not end this allocation." });
+    }
+  }
+  return { ended, failed };
 }
