@@ -78,7 +78,7 @@ export default async function EditEmployeePage({
       <p>
         <Link
           href={`/erp/hr/employees/${e.id}`}
-          className="text-sm underline-offset-4 hover:underline"
+          className="inline-flex min-h-11 items-center text-sm underline-offset-4 hover:underline"
         >
           ← Back to the profile
         </Link>
@@ -198,7 +198,7 @@ export default async function EditEmployeePage({
       <p className="text-sm">
         <Link
           href={`/erp/hr/employees/${e.id}/status`}
-          className="underline-offset-4 hover:underline"
+          className="inline-flex min-h-11 items-center underline-offset-4 hover:underline"
         >
           Record leaving, long-term leave or rejoining →
         </Link>

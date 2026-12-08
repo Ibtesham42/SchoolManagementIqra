@@ -45,7 +45,7 @@
 - **Tests required:** n/a (documentation).
 - **Completion criteria:** documents reviewed by the owner — met.
 
-## 3. Phase 1 — Security and Core Foundation · **In Progress — Blocked (database verification)**
+## 3. Phase 1 — Security and Core Foundation · **Closed 2026-12-08** (PHASE_1_6_CLOSURE_REVIEW.md)
 - **Objectives:** a secure, tested platform every module builds on.
 - **Features (implemented):** Argon2id auth, DB sessions (idle + 30-day absolute cap, `__Host-` cookie), lockout and rate limits, forced password change, self-service password reset (fragment token, no enumeration), RBAC (13 roles × 79 permissions, scopes), anti-escalation and Super Admin guards, user & role management UI, My account, audit log, AES-256-GCM field encryption, sequences, free-tier usage guard, scheduled cleanup, nonce CSP, shadcn/ui shell (desktop sidebar, mobile bottom nav), CI pipeline, local UI audit.
 - **Dependencies:** Neon `development` and `test` branches (owner), Node 26.
@@ -57,24 +57,25 @@
 - **Completion criteria:** `env:check` passes on Neon dev/test; migrations reviewed and applied to dev/test; seed on dev; all pending integration + e2e tests pass; Super Admin login verified on Neon; backup drill done.
 - **Blocked by:** Neon configuration (owner action — follow docs/NEON_SETUP_GUIDE.md).
 
-## 3a. Phase 2a — School Setup & Core Infrastructure · **In Progress** (offline work done, DB verification pending)
+## 3a. Phase 2a — School Setup & Core Infrastructure · **Closed 2026-12-08** (with Phase 2)
 - Delivers the Phase 2 prerequisites above: school settings & academic-session UI, private/public file storage, PDF generation. Started 2026-11-09 at the owner's request **before Phase 1 database sign-off**; it shares Phase 1's blocker (Neon `test` branch).
 - **Done offline:** see DEVELOPMENT_PROGRESS 2026-11-09. No schema change or new permission required.
 - **Verification procedure:** [PHASE_2A_DB_VERIFICATION_CHECKLIST.md](PHASE_2A_DB_VERIFICATION_CHECKLIST.md) (gates G1–G7, owner vs. Claude steps).
 - **Completion criteria:** `tests/integration/settings-files.test.ts` green on Neon `test`; settings screens audited at 360/768/1280 px; schema change and School Admin grants approved 2026-11-09 — migration `20261109000000` reviewed and applied to Neon `development`/`test` (separate approval), then its integration tests green; KI-035 closed.
 
-## 4. Phase 2 — Student Information System · **Pending**
+## 4. Phase 2 — Student Information System · **Closed 2026-12-08**
 - **Objectives:** reliable student records from enquiry to enrollment, with permanent identifiers.
 - **Features:** school settings & academic sessions UI; classes & sections (master data); admission workflow (multi-step form, guardians, documents, approval); student registration & profiles with change history; automatic, immutable student ID & admission number (`lib/sequence`); **alphabetical roll numbers generated at the admission-finalization stage** (preview → generate → finalize → audited correction, per session & section); student ID cards (front/back, QR verify page without PII, bulk PDF); student document management (private, encrypted storage); student import (XLSX/CSV).
 - **Dependencies:** Phase 1 complete; private storage adapter; PDF generation; import pipeline.
 - **Database requirements:** SchoolClass, Section, Student, Guardian, StudentGuardian, Admission, StudentDocument, StudentEnrollment, RollNumberBatch, StudentRollNumber, StudentStatusChange, MedicalRecord, GeneratedDocument, ImportJob/ImportRow (DATABASE_SCHEMA §3–4, 14). Aadhaar encrypted + HMAC.
-- **API requirements:** server actions for admissions/students/roll numbers; authorized file download route (short-lived signed URLs); `GET /verify/:code` (public, no PII).
+- **API requirements:** server actions for admissions/students/roll numbers; authorized file download route (short-lived signed URLs); ~~`GET /verify/:code` (public, no PII).
+~~ — **moved to Phase 8** (owner decision D5, 2026-12-06; the `verifyDocument` service exists, KI-037).
 - **UI requirements:** mobile-first 5-step admission form with camera capture; student list (table/cards) + search; profile tabs; roll-number preview/finalize with type-to-confirm.
 - **Security requirements:** `student.sensitive.read` for Aadhaar/medical; CHILDREN/SELF/ASSIGNED record policies; documents never public; exports redacted.
 - **Tests required:** 50 concurrent admissions → unique IDs; duplicate-admission detection; collation tests for roll numbers; finalized batch immutability; ID-card PDF has no PII in QR; RBAC matrix for new endpoints; e2e on 3 devices.
 - **Completion criteria:** all above tests green on Neon `test`; UI audit of new screens; docs updated.
 
-## 5. Phase 3 — Staff and HR Management · **Pending**
+## 5. Phase 3 — Staff and HR Management · **Closed 2026-12-08**
 - **Status (2026-11-19):** split into 3A HR core (built; verification pending KI-059) · 3B attendance & leave (M1–M5 built; M6 verification blocked on KI-059 / KI-073) · 3C payroll (plan proposed, decisions P1–P16 pending) — see PHASE_3_PLAN.md, PHASE_3B_PLAN.md, PHASE_3C_PLAN.md.
 - **Objectives:** one person record for all staff, with leave and attendance feeding payroll.
 - **Features:** employees (teaching & non-teaching), teacher profiles & qualifications, departments & designations, documents, service history, staff attendance (check-in/out, manual), leave types/balances/requests/approvals, payroll preparation (salary components & structures, monthly run, maker-checker, salary slips PDF), staff import.
@@ -85,7 +86,7 @@
 - **Tests:** LOP/half-day proration, advance recovery, maker-checker, self-only slip access, snapshot immutability.
 - **Completion criteria:** tests green on Neon `test`; payroll reports reconcile.
 
-## 6. Phase 4 — Academic Management · **Pending**
+## 6. Phase 4 — Academic Management · **Closed 2026-12-08**
 - **Status (2026-11-20):** decisions AC1–AC20 approved (2026-11-19). 4A built (verification pending KI-059). **4B code complete** (grading, exams, marks entry and approval, lock, publication, report cards) — migration `20261122000000` awaiting SQL approval; verification on Test pending. **4C code complete** incl. marks import; migrations 4B / 4C applied to development and Test (2026-11-20). See PHASE_4_PLAN.md.
 - **Objectives:** run the academic year: what is taught, when, and how students perform.
 - **Features:** subjects & class-subject mapping, teacher allocation, timetables (no double-booking), academic calendar, homework & assignments, examinations (configurable CBSE grading), marks entry (theory/practical/internal, mobile grid), report cards (PDF), result publication, promotion to next session, marks import.
@@ -95,7 +96,7 @@
 - **Tests:** grade calculation vs configured scale; timetable clash prevention; promotion creates next-session enrollments; marks-entry RBAC.
 - **Completion criteria:** a full term simulated end-to-end on the `test` branch.
 
-## 7. Phase 5 — Fee and Finance Management · **Built — verification pending** (PHASE_5_PLAN.md; decisions FC1–FC26 approved 2026-11-20; 5A, 5B-M1–M3, 5C-M1–M3 built and committed 2026-11-22; 5B-M4 / 5C-M4 verification on Test waits for KI-059)
+## 7. Phase 5 — Fee and Finance Management · **Closed 2026-12-08** (PHASE_5_PLAN.md)
 - **Objectives:** correct fees, no duplicate payments, immutable receipts.
 - **Features:** fee categories & structures, invoices per period, concessions/scholarships/discounts, late fees, installments, counter collection (cash/UPI/bank), receipts (PDF), pending-fee & defaulter reports, financial reports; online payments (optional gateway, server-verified webhooks).
 - **Dependencies:** Phase 2; Phase 7's transport fees join later.
@@ -104,7 +105,7 @@
 - **Tests:** concession/late-fee math, partial payments, duplicate prevention, webhook replay, reconciliation.
 - **Completion criteria:** reconciliation report matches payments on the `test` branch.
 
-## 8. Phase 6 — Parent and Student Portals · **Built — verification pending** (PHASE_6_PLAN.md; decisions P1–P24 approved 2026-11-22; 6A, 6B and 6C-M1–M4 built and committed by 2026-11-26; migrations B–D applied to development and Test 2026-11-26; 6B-M4 / 6C-M5 verification waits for KI-059)
+## 8. Phase 6 — Parent and Student Portals · **Closed 2026-12-08** (PHASE_6_PLAN.md)
 - **Objectives:** self-service access for families without exposing other students' data.
 - **Features:** parent & student login (long sessions, mobile-first), student information, attendance, results, notices, fee status/payment, communication (messages/notifications).
 - **Dependencies:** Phases 2, 4, 5.
@@ -112,7 +113,7 @@
 - **Tests:** IDOR tests (parent A can't see child of parent B), e2e on phones.
 - **Completion criteria:** portal journeys pass on mobile; RBAC matrix green.
 
-## 9. Phase 7 — School Operations · **Planned — decisions approved** (PHASE_7_PLAN.md; O1–O37 approved as recommended 2026-11-26; 7A transport first)
+## 9. Phase 7 — School Operations · **In Progress** (PHASE_7_PLAN.md; O1–O37 approved 2026-11-26; 7A Transport M1–M3 on branch `feat/phase7a-transport`, M4 in progress)
 - **Objectives:** day-to-day operations beyond academics and finance.
 - **Features:** transport (vehicles, documents & expiry alerts, routes/stops, student allocation, transport fee), library (catalogue, copies, issue/return, fines), inventory & assets (maintenance, disposal), certificates (bonafide, character, transfer), school documents, school events (internal), remaining import/export reports.
 - **Dependencies:** Phases 2, 3, 5.
@@ -120,8 +121,8 @@
 
 ## 10. Phase 8 — Public School Website and CMS · **Pending**
 - **Objectives:** a CMS-driven, fast, accessible public website.
-- **Features:** homepage sections & ordering, about, academics, admissions info & enquiry form, notices, gallery, events, contact & map, downloads, menu management, publish workflow.
-- **Dependencies:** Phase 1; public media storage (Cloudinary Free or local).
+- **Features:** homepage sections & ordering, about, academics, admissions info & enquiry form, notices, gallery, events, contact & map, downloads, menu management, publish workflow; **public document verification `/verify`** (moved from Phase 2 / Phase 7C-M4 by owner decision D5, 2026-12-06 — design in PHASE_7_PLAN.md "Public verification", ADR-052; closes KI-037).
+- **Dependencies:** Phase 1; public media storage (Cloudinary Free or local). `/verify` needs the documents that carry verification codes (Phase 2 letters; Phase 7 certificates — 7C) and the public-site rate-limit and caching layer built here.
 - **Security / cost:** sanitized rich text, CSP `frame-src` for maps only, rate-limited enquiry form, **data caching** for public pages (all pages render dynamically — ADR-024) so crawlers don't consume Neon compute.
 - **Tests:** draft never public, sanitizer, Lighthouse mobile ≥ 90.
 

@@ -35,3 +35,6 @@ src/generated/
 
 .DS_Store
 Thumbs.db
+
+# KI-031 UI audit output (screenshots of Test pages, findings report)
+/ui-audit/

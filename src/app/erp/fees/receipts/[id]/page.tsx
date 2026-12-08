@@ -37,13 +37,13 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
       <PageHeader title={`Receipt ${r.receiptNo}`} description={`${r.student.name} · ${r.student.studentCode} · ${r.student.className} ${r.student.sectionCode}`} />
       <FeesTabs current="receipts" />
       <p className="text-sm">
-        <Link href="/erp/fees/receipts" className="underline">
+        <Link href="/erp/fees/receipts" className="inline-flex min-h-11 items-center underline">
           All receipts
         </Link>
         {canReadFees(ctx) && (
           <>
             {" · "}
-            <Link href={`/erp/fees/students/${r.studentId}`} className="underline">
+            <Link href={`/erp/fees/students/${r.studentId}`} className="inline-flex min-h-11 items-center underline">
               Fee ledger
             </Link>
           </>

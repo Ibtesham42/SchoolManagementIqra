@@ -109,7 +109,7 @@ export default async function ClaimsPage() {
                     {c.status === "REJECTED" && c.rejectReason ? <span className="block text-muted-foreground">Reason: {c.rejectReason}</span> : null}
                   </span>
                   {c.status === "CONFIRMED" && c.receipt ? (
-                    <Link href={`/erp/fees/receipts/${encodeURIComponent(c.receipt.id)}`} className="underline">
+                    <Link href={`/erp/fees/receipts/${encodeURIComponent(c.receipt.id)}`} className="inline-flex min-h-11 items-center underline">
                       <Badge>Receipt {c.receipt.receiptNo}</Badge>
                     </Link>
                   ) : (

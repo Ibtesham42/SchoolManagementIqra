@@ -62,13 +62,13 @@ export default async function MarksSheetPage({ searchParams }: { searchParams: P
       <PageHeader title={`${data.subject.name} · ${data.section.code}`} description={`${data.exam.name} (${data.exam.sessionName}) · out of ${total}${data.passPercent ? ` · pass ${Number(data.passPercent)} %` : ""}`} />
       <AcademicTabs current="marks" {...academicTabFlags(ctx)} />
       <p className="text-sm">
-        <Link href="/erp/academic/marks" className="underline">
+        <Link href="/erp/academic/marks" className="inline-flex min-h-11 min-w-11 items-center justify-center underline">
           Marks
         </Link>
         {academicAll && (
           <>
             {" · "}
-            <Link href={`/erp/academic/exams/${data.exam.id}`} className="underline">
+            <Link href={`/erp/academic/exams/${data.exam.id}`} className="inline-flex min-h-11 items-center underline">
               {data.exam.name}
             </Link>
           </>

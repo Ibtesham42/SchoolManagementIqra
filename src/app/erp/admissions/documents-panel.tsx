@@ -47,7 +47,7 @@ export async function DocumentsPanel({ ctx, applicationId, status, from, uploadC
         <p className="text-sm text-muted-foreground">You can&apos;t view documents.</p>
       ) : (
         <div className="grid gap-4 sm:grid-cols-[auto_1fr]">
-          <div className="flex size-32 items-center justify-center overflow-hidden rounded-lg border bg-muted text-xs text-muted-foreground">
+          <div className="flex size-32 items-center justify-center overflow-hidden rounded-lg border bg-muted text-xs text-foreground">
             {photo ? (
               // eslint-disable-next-line @next/next/no-img-element -- private, authorized route; not optimisable by next/image
               <img src={url(photo.id)} alt="Student photo" className="size-full object-cover" />

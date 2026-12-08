@@ -32,7 +32,7 @@ export default async function EditStudentPage({ params }: { params: Promise<{ id
   return (
     <div className="mx-auto grid max-w-3xl gap-4">
       <p className="text-sm">
-        <Link href={`/erp/students/${s.id}`} className="text-muted-foreground underline-offset-4 hover:underline">
+        <Link href={`/erp/students/${s.id}`} className="inline-flex min-h-11 items-center text-muted-foreground underline-offset-4 hover:underline">
           ← {s.fullName}
         </Link>
       </p>

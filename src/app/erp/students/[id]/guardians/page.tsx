@@ -38,7 +38,7 @@ export default async function GuardianLinksPage({ params, searchParams }: { para
   return (
     <div className="mx-auto grid max-w-3xl gap-4">
       <p className="text-sm">
-        <Link href={`/erp/students/${id}#family`} className="text-muted-foreground underline-offset-4 hover:underline">
+        <Link href={`/erp/students/${id}#family`} className="inline-flex min-h-11 items-center text-muted-foreground underline-offset-4 hover:underline">
           ← Back to the student
         </Link>
       </p>

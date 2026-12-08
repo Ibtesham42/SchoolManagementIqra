@@ -114,12 +114,12 @@ export default async function AdmissionsPage({ searchParams }: { searchParams: P
                 {rows.map((a) => (
                   <tr key={a.id} className="border-b last:border-0">
                     <td className="py-3 pr-3 font-mono text-xs">
-                      <Link href={`/erp/admissions/${a.id}`} className="underline-offset-4 hover:underline">
+                      <Link href={`/erp/admissions/${a.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center underline-offset-4 hover:underline">
                         {a.applicationNo ?? "Draft"}
                       </Link>
                     </td>
                     <td className="py-3 pr-3">
-                      <Link href={`/erp/admissions/${a.id}`} className="font-medium underline-offset-4 hover:underline">
+                      <Link href={`/erp/admissions/${a.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center font-medium underline-offset-4 hover:underline">
                         {a.fullName}
                       </Link>
                       <span className="block text-xs text-muted-foreground">Born {formatDateOnly(a.dob)}</span>

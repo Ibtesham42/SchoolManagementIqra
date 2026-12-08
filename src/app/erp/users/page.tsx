@@ -103,7 +103,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
                 {rows.map((u) => (
                   <TableRow key={u.id}>
                     <TableCell>
-                      <Link href={`/erp/users/${u.id}`} className="font-medium hover:underline">
+                      <Link href={`/erp/users/${u.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center font-medium hover:underline">
                         {u.displayName}
                       </Link>
                       {u.email && <div className="text-xs text-muted-foreground">{u.email}</div>}

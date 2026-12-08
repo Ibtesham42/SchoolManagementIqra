@@ -192,7 +192,7 @@ export default async function EmployeePage({
       <p>
         <Link
           href={browse ? "/erp/hr/employees" : "/erp/account"}
-          className="text-sm underline-offset-4 hover:underline"
+          className="inline-flex min-h-11 items-center text-sm underline-offset-4 hover:underline"
         >
           {browse ? "← All staff" : "← My account"}
         </Link>
@@ -211,7 +211,7 @@ export default async function EmployeePage({
           </CardTitle>
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-[auto_1fr]">
-          <div className="flex size-32 items-center justify-center overflow-hidden rounded-lg border bg-muted text-xs text-muted-foreground">
+          <div className="flex size-32 items-center justify-center overflow-hidden rounded-lg border bg-muted text-xs text-foreground">
             {hasPhoto ? (
               // eslint-disable-next-line @next/next/no-img-element -- private, authorized route; not optimisable by next/image
               <img

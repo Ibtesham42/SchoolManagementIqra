@@ -63,7 +63,7 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
   return (
     <div className="mx-auto grid max-w-5xl gap-4">
       <p className="text-sm">
-        <Link href="/erp/students" className="text-muted-foreground underline-offset-4 hover:underline">
+        <Link href="/erp/students" className="inline-flex min-h-11 items-center text-muted-foreground underline-offset-4 hover:underline">
           ← Students
         </Link>
       </p>
@@ -84,7 +84,7 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
             // eslint-disable-next-line @next/next/no-img-element -- private, authorized route; not optimisable by next/image
             <img src={`/api/v1/students/${s.id}/photo`} alt={`Photo of ${s.fullName}`} className="size-full object-cover" />
           ) : (
-            <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">No photo</span>
+            <span className="flex size-full items-center justify-center p-2 text-center text-xs text-foreground">No photo</span>
           )}
         </div>
         <div className="grid flex-1 gap-2">
@@ -186,7 +186,7 @@ export default async function StudentPage({ params, searchParams }: { params: Pr
                     {g.guardian.name} <span className="font-normal text-muted-foreground">· {RELATION_LABEL[g.relation]}</span>
                   </span>
                   <span>
-                    <a href={`tel:${g.guardian.phone}`} className="underline-offset-4 hover:underline">
+                    <a href={`tel:${g.guardian.phone}`} className="inline-flex min-h-11 items-center underline-offset-4 hover:underline">
                       {g.guardian.phone}
                     </a>
                     {g.guardian.altPhone ? ` · ${g.guardian.altPhone}` : ""}

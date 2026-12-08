@@ -66,7 +66,7 @@ export default async function ReceiptsPage({ searchParams }: { searchParams: Pro
                 {receipts.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell>
-                      <Link href={`/erp/fees/receipts/${r.id}`} className="font-mono font-medium hover:underline">
+                      <Link href={`/erp/fees/receipts/${r.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center font-mono font-medium hover:underline">
                         {r.receiptNo}
                       </Link>
                     </TableCell>

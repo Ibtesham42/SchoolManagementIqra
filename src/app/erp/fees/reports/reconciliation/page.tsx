@@ -17,7 +17,7 @@ export default async function ReconciliationPage() {
       <PageHeader title="Fees" description="Check that receipts, invoices and their numbers all add up." />
       <FeesTabs current="reports" />
       <p className="text-sm">
-        <Link href="/erp/fees/reports" className="underline">
+        <Link href="/erp/fees/reports" className="inline-flex min-h-11 items-center underline">
           Back to reports
         </Link>
       </p>

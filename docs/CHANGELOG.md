@@ -4,10 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed
+- Links on ERP pages (back-links, table links, marks sheet, salaries) are at least 44 px tall on touch screens; "No photo" placeholders have readable contrast.
+
 ### Security
 - Database target checks (seed, integration tests, e2e) now also refuse a connection string whose query parameters would send it to a different server; e2e cleanup removes only records the tests provably created.
 
 ### Added
+- Browser audit of every ERP and portal screen (`tests/e2e/ui-audit.spec.ts`, KI-031): 105 pages at phone, tablet and desktop widths — renders, accessibility, no sideways scroll, touch targets.
 - `npm run test:e2e:test`: runs the browser tests (desktop, Pixel 7, iPhone 14) against a fresh production build on the Neon Test branch only. It checks the target before building, never migrates or seeds, hides secrets in its output and cleans up only what the tests created. The e2e setup no longer clears every rate-limit counter, only those of the test clients.
 
 ### Security

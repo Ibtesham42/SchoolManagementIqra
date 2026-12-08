@@ -10,6 +10,14 @@
 
 ## Log
 
+### 2026-12-08 — KI-031 browser audit PASSED; **Phases 1–6 CLOSED** (owner approved D2–D4, D6, D8)
+- `ui-audit.spec` on Test: **105 / 105 routes × 360 / 768 / 1280 px, 0 findings** after fixes (render, axe serious / critical, overflow, 44 px touch). Fixtures extended: audit child enrolled (synthetic class / section) + synthetic exam, so the portal notice and the marks sheet open with real data; teardown removes them (fixture ids only).
+- Fixes: touch targets on 27 links across Phases 2–5 pages, placeholder contrast (3 pages). Gates: lint 0 errors, typecheck, check:deps, unit (see closure review §1). No integration / full e2e re-run (unchanged code paths; owner instruction 2026-12-08).
+- [PHASE_1_6_CLOSURE_REVIEW.md](PHASE_1_6_CLOSURE_REVIEW.md) rewritten with GO per phase; **owner approved all 2026-12-08**. Phase 7A (Transport) resumes on `feat/phase7a-transport`.
+
+### 2026-12-06 — Phases 1–6 closure review prepared (DRAFT; owner decisions pending)
+- [PHASE_1_6_CLOSURE_REVIEW.md](PHASE_1_6_CLOSURE_REVIEW.md): evidence per phase (unit 3,100; integration 319 / 319; e2e 75 / 0 on 3 devices), KI-031 evaluated separately (still **Open**), recommendations: Phase 1 GO on three owner conditions; Phases 2–5 NO-GO until a browser UI audit pass (KI-031) and the named journeys; Phase 6 conditional GO. Decisions D1–D7 for the owner. **Phase 7 remains on hold.**
+
 ### 2026-12-06 — Security review of the e2e launcher: GO (0 Critical / High / Medium); 4 Low + 4 Info fixed
 - **security-auditor (read-only, static; no .env, no DB):** target validation, redaction, cleanup scope, server start/stop, setup/teardown permissions, paths to development / production. **GO**; re-check after fixes **GO**, no new issue.
 - **L1** a `?host=` / `?hostaddr=` query parameter overrides a URL's host in the pg driver, so the host-only check could be bypassed (the live identity check still refused it) → `urlRedirectProblems()` refuses them, and an `options` endpoint / project other than the allow-listed one, in **every** guard (seed, integration, e2e, e2e-on-Test).

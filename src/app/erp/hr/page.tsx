@@ -140,7 +140,7 @@ export default async function HrOverviewPage() {
                       <td className="py-2 pr-3">
                         <Link
                           href={`/erp/hr/employees?department=${row.id}`}
-                          className="underline-offset-4 hover:underline"
+                          className="underline-offset-4 hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
                         >
                           {row.name}
                         </Link>
