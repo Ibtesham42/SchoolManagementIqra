@@ -36,6 +36,8 @@ export const RULES = {
   receiptPdf: { name: "receipt-pdf", limit: 60, windowSeconds: 10 * 60 },
   // Phase 5C-M2: fee reconciliation runs (each scans the fee tables), per signed-in user.
   feeReconciliation: { name: "fee-recon", limit: 10, windowSeconds: 10 * 60 },
+  // Phase 7A-M6 (KI-117 a): transport charge checks (each dry-runs the charge sync for up to 2,000 students), per user.
+  transportReconciliation: { name: "transport-recon", limit: 10, windowSeconds: 10 * 60 },
   // Phase 5C-M3: previous-dues (opening balance) templates, per signed-in user.
   feeTemplate: { name: "fee-template", limit: 30, windowSeconds: 10 * 60 },
   // Phase 6A-M3 (PHASE_6_PLAN.md §2.5): the public /activate form — per client IP and per username; each code also

@@ -20,17 +20,31 @@
  * Exit codes: 0 all passed · 1 tests failed · 2 refused (target / shell / Test not ready) · 3 build failed ·
  * 4 server did not start · 5 time limit exceeded · 130 interrupted.
  * Usage: npm run test:e2e:test [-- <extra Playwright args, e.g. tests/e2e/phase1.spec.ts --grep login>]
+ *
+ * `--env-from <dir>` (7A-M6, for a git worktree, which has no .env of its own): read `<dir>/.env` (read only) instead
+ * of `./.env`; everything else — build, server, Playwright, caches — stays in the current folder. Every check above
+ * still applies to that file. The values it holds are passed to the build and to Playwright explicitly (Next and
+ * global-setup would otherwise look for ./.env), minus TEST_DATABASE_URL / RESEND_API_KEY for the build; shell values win
+ * over the file, as with Next's own .env loading (review N-1). Refused when the current folder has a .env too (N-2).
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, type WriteStream } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { parse } from "dotenv";
 import pg from "pg";
 import { assertRunIdentity, E2E_TEST_TARGET, IDENTITY_SQL, resolveRunTarget, SHELL_OVERRIDE_VARS, TargetGuardError } from "../src/lib/db-target-guard";
 
 const ROOT = process.cwd();
+/** `--env-from <dir>`: where .env is read (default: ROOT). Taken out of the Playwright arguments. */
+const ENV_FROM = (() => {
+  const i = process.argv.indexOf("--env-from");
+  if (i < 0) return null;
+  const dir = process.argv[i + 1] ?? "";
+  process.argv.splice(i, 2);
+  return dir;
+})();
 const HOST = "127.0.0.1";
 const PORT = 3123;
 const BASE = `http://${HOST}:${PORT}`;
@@ -175,8 +189,13 @@ function loadEnvFile(): Record<string, string> {
   if (fromShell.length) {
     throw new Stop(`Refusing to run — ${fromShell.join(", ")} set in the shell. This command reads the target only from .env; open a new terminal (or Remove-Item Env:<name>) and run it again. Nothing was started.`, 2);
   }
-  const path = join(ROOT, ".env");
-  if (!existsSync(path)) throw new Stop("Refusing to run — no .env in the project folder. Nothing was started.", 2);
+  if (ENV_FROM !== null && (!isAbsolute(ENV_FROM) || !existsSync(ENV_FROM) || !statSync(ENV_FROM).isDirectory())) {
+    throw new Stop("Refusing to run — --env-from needs the absolute path of an existing folder. Nothing was started.", 2);
+  }
+  // Review N-2: two .env sources would mix (Next and global-setup also read ./.env) — refuse instead.
+  if (ENV_FROM !== null && existsSync(join(ROOT, ".env"))) throw new Stop("Refusing to run — --env-from is for a folder without its own .env, but this folder has one. Nothing was started.", 2);
+  const path = join(ENV_FROM ?? ROOT, ".env");
+  if (!existsSync(path)) throw new Stop(`Refusing to run — no .env in ${ENV_FROM === null ? "the project folder" : "the --env-from folder"}. Nothing was started.`, 2);
   return parse(readFileSync(path));
 }
 
@@ -234,7 +253,9 @@ async function main(): Promise<number> {
   const dbEnv = { DATABASE_URL: testUrl, DIRECT_URL: testUrl };
 
   log("step 2/5 — production build (next build) …");
-  const build = await runNode("next build", [join(ROOT, "node_modules/next/dist/bin/next"), "build"], { ...process.env, ...dbEnv, NODE_ENV: "production" }, TIMEOUT.buildMs, redact);
+  // --env-from: no ./.env for Next to load, so hand it the file's values (never the Test URL variable or the mail key).
+  const buildFileEnv = ENV_FROM === null ? {} : Object.fromEntries(Object.entries(fileEnv).filter(([k]) => k !== "TEST_DATABASE_URL" && k !== "RESEND_API_KEY"));
+  const build = await runNode("next build", [join(ROOT, "node_modules/next/dist/bin/next"), "build"], { ...buildFileEnv, ...process.env, ...dbEnv, NODE_ENV: "production" }, TIMEOUT.buildMs, redact);
   if (build === "timeout") throw new Stop("The build took longer than 20 min.", 5);
   if (build !== 0) throw new Stop(`The build failed (exit ${build}) — see the output above. Nothing was started.`, 3);
   const standalone = join(ROOT, ".next", "standalone");
@@ -298,7 +319,8 @@ async function main(): Promise<number> {
     log("server is up.");
 
     log(`step 4/5 — Playwright on ${PROJECTS.join(", ")} (limit 60 min) …`);
-    const pwEnv: NodeJS.ProcessEnv = { ...process.env, E2E_BASE_URL: BASE, E2E_DATABASE_URL: testUrl, E2E_TEST_BRANCH_ONLY: "1", E2E_TEST_TIMEOUT_MS: "60000", FORCE_COLOR: "1" };
+    // --env-from: global-setup reads the allow-list ids and SESSION_SECRET from ./.env — give it the file's values instead.
+    const pwEnv: NodeJS.ProcessEnv = { ...(ENV_FROM === null ? {} : fileEnv), ...process.env, E2E_BASE_URL: BASE, E2E_DATABASE_URL: testUrl, E2E_TEST_BRANCH_ONLY: "1", E2E_TEST_TIMEOUT_MS: "60000", FORCE_COLOR: "1" };
     const pw = await runNode("Playwright", [join(ROOT, "node_modules/@playwright/test/cli.js"), "test", ...PROJECTS.map((p) => `--project=${p}`), ...extraArgs], pwEnv, TIMEOUT.playwrightMs, redact);
     if (pw === "timeout") {
       await teardownAfterKill(testUrl);

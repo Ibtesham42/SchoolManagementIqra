@@ -36,12 +36,25 @@ export default async function AllocationsPage({ searchParams }: { searchParams: 
         transportExpiryContext(ctx),
       ])
     : [[], [], [], { today: "" }];
+  // 7A-M6: result of an allocation (fixed code + integer counts from the action's redirect; no URL text is shown).
+  const count = (v: string | string[] | undefined) => (typeof v === "string" && /^\d{1,3}$/.test(v) ? Number(v) : 0);
+  const allocated = sp.done === "allocated" ? { added: count(sp.added), removed: count(sp.removed) } : null;
   const histories = new Map(await Promise.all(found.filter((f) => f.liveAllocationId).map(async (f) => [f.studentId, await getStudentTransport(ctx, f.studentId)] as const)));
   return (
     <div className="mx-auto grid max-w-4xl gap-4">
       <PageHeader title="Student transport" description="Give a student a seat on a route, change the route or stop, or end transport. Transport fees follow automatically on invoices not issued yet." />
       <TransportTabs current="allocations" manage={canEditTransportSettings(ctx)} rollover={canManageTransport(ctx)} />
       <SessionPicker sessions={sessions} current={session?.id ?? ""} action="/erp/transport/allocations" />
+      {allocated && (
+        <Alert role="status">
+          <AlertDescription>
+            Transport allocated.{" "}
+            {allocated.added || allocated.removed
+              ? `Transport charges: ${allocated.added} added, ${allocated.removed} removed, on installments not invoiced yet.`
+              : "No installment needed a transport charge."}
+          </AlertDescription>
+        </Alert>
+      )}
       {!session ? (
         <Alert>
           <AlertDescription>No academic session exists yet.</AlertDescription>
@@ -124,7 +137,7 @@ export default async function AllocationsPage({ searchParams }: { searchParams: 
                           <details className="rounded-lg border p-3">
                             <summary className="flex min-h-11 cursor-pointer items-center font-medium pointer-fine:min-h-9">Allocate transport</summary>
                             <div className="mt-3">
-                              <AllocateForm studentId={s.studentId} sessionId={session.id} routes={routes} today={exp.today} />
+                              <AllocateForm studentId={s.studentId} sessionId={session.id} routes={routes} today={exp.today} q={q} />
                             </div>
                           </details>
                         ) : null}

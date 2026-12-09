@@ -81,6 +81,12 @@ const ERP_IDS: Record<string, string> = {
   // Not a dynamic segment, but the page needs ?es=<exam subject>&section=<section of that class> (returned as a query string).
   "/erp/academic/marks/sheet": `SELECT 'es=' || es.id || '&section=' || s.id AS id FROM exam_subject es JOIN class_subject cs ON cs.id = es.class_subject_id
      JOIN section s ON s.class_id = cs.class_id AND s.academic_session_id = es.academic_session_id ORDER BY es.id, s.id LIMIT 1`,
+  // Phase 7A-M6: the e2e transport fixture (portal-fixture enrollFixtureChild) — fixture rows only (M6 review L-3).
+  "/erp/transport/vehicles/[id]": `SELECT id FROM transport_vehicle WHERE id ~ '^e2e[0-9a-f]{20}$' AND label LIKE 'E2E Audit Bus %' AND deleted_at IS NULL ORDER BY id LIMIT 1`,
+  "/erp/transport/vehicles/[id]/edit": `SELECT id FROM transport_vehicle WHERE id ~ '^e2e[0-9a-f]{20}$' AND label LIKE 'E2E Audit Bus %' AND deleted_at IS NULL ORDER BY id LIMIT 1`,
+  "/erp/transport/crew/[id]": `SELECT id FROM transport_crew WHERE id ~ '^e2e[0-9a-f]{20}$' AND external_name LIKE 'E2E Audit Attendant %' ORDER BY id LIMIT 1`,
+  "/erp/transport/routes/[id]": `SELECT id FROM transport_route WHERE id ~ '^e2e[0-9a-f]{20}$' AND name LIKE 'E2E Audit Route %' ORDER BY id LIMIT 1`,
+  "/erp/transport/routes/[id]/manifest": `SELECT id FROM transport_route WHERE id ~ '^e2e[0-9a-f]{20}$' AND name LIKE 'E2E Audit Route %' ORDER BY id LIMIT 1`,
   "/erp/users/[id]": `SELECT id FROM "user" WHERE deleted_at IS NULL AND username NOT LIKE 'e2e-%' ORDER BY id LIMIT 1`,
 };
 const PORTAL_IDS: Record<string, string> = {

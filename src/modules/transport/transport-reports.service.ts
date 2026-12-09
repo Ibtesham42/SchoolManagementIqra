@@ -112,11 +112,17 @@ export async function transportReconciliation(ctx: AuthContext, academicSessionI
   assertReconcile(ctx);
   const session = await prisma.$transaction((tx) => sessionFacts(tx, academicSessionId));
   if (session.status === "CLOSED") return { applicable: false as const, sessionName: session.name };
-  const [allocated, charged] = await Promise.all([
-    prisma.studentTransport.findMany({ where: { academicSessionId }, distinct: ["studentId"], orderBy: { studentId: "asc" }, take: MAX_RECONCILE + 1, select: { studentId: true } }),
-    prisma.studentFeeCharge.findMany({ where: { academicSessionId, source: "TRANSPORT", deletedAt: null, invoiceItem: null }, distinct: ["studentId"], orderBy: { studentId: "asc" }, take: MAX_RECONCILE + 1, select: { studentId: true } }),
-  ]);
-  const all = [...new Set([...allocated, ...charged].map((r) => r.studentId))].sort();
+  // KI-117 (c): one bounded DISTINCT in SQL (Prisma's `distinct` + `take` would de-duplicate in memory over every row):
+  // students with any allocation in the session, or a live un-invoiced TRANSPORT charge there.
+  const ids = await prisma.$queryRaw<{ student_id: string }[]>`
+    SELECT student_id FROM (
+      SELECT st.student_id FROM student_transport st WHERE st.academic_session_id = ${academicSessionId}
+      UNION
+      SELECT c.student_id FROM student_fee_charge c
+       WHERE c.academic_session_id = ${academicSessionId} AND c.source = 'TRANSPORT' AND c.deleted_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM fee_invoice_item i WHERE i.charge_id = c.id)
+    ) s ORDER BY student_id LIMIT ${MAX_RECONCILE + 1}`;
+  const all = ids.map((r) => r.student_id);
   const truncated = all.length > MAX_RECONCILE;
   const students = all.slice(0, MAX_RECONCILE);
   const actor = actorOf(ctx);
@@ -186,10 +192,10 @@ async function reportTable(ctx: AuthContext, q: TransportReportQuery): Promise<{
     case "reconciliation": {
       const rec = await transportReconciliation(ctx, q.academicSessionId);
       if (!rec.applicable) return { header: ["Note"], rows: [["The session is closed; its transport charges are final."]] };
-      return {
-        header: ["Student ID", "Name", "Charges missing", "Amount missing", "Charges extra", "Amount extra"],
-        rows: rec.rows.map((r) => [r.studentCode, r.fullName, r.missing, r.amountMissing, r.extra, r.amountExtra]),
-      };
+      const rows: (string | number | null)[][] = rec.rows.map((r) => [r.studentCode, r.fullName, r.missing, r.amountMissing, r.extra, r.amountExtra]);
+      // KI-117 (b): a truncated check says so in the file, not only on the page — first, where a reader sees it (review I-1).
+      if (rec.truncated) rows.unshift([null, `PARTIAL: only the first ${MAX_RECONCILE} students were checked`, null, null, null, null]);
+      return { header: ["Student ID", "Name", "Charges missing", "Amount missing", "Charges extra", "Amount extra"], rows };
     }
     case "leavers": {
       const l = await listLeaverAllocations(ctx, q.academicSessionId);

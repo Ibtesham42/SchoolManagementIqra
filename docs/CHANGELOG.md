@@ -11,6 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Alerts for staff** (bell in the ERP header, **Alerts** page): staff who can view transport get an in-app alert when a vehicle document or a driving licence reaches 30, 7 and 0 days before expiry (the days are set in Transport → Settings). Each alert is sent once per stage; opening it marks it read and goes to the vehicle or crew page. Alerts are no longer shown to someone who lost access to transport. No email or SMS.
 
 ### Fixed
+- Transport: after giving a student transport, the page now confirms it and says how many transport charges were added (the message used to vanish when the form was replaced); the daily transport alerts reach every recipient in a few database calls instead of two per person (much faster with many staff).
 - Links on ERP pages (back-links, table links, marks sheet, salaries) are at least 44 px tall on touch screens; "No photo" placeholders have readable contrast.
 
 ### Security

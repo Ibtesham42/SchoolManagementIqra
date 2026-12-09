@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { formatDateOnly, todayInTimeZone } from "@/lib/format";
 import { permissionHolderIdsTx } from "@/modules/identity/permission-holders.tx";
 import { deliverStaff, markStaffAlertsSent, sentStaffAlertKeys, type StaffNotificationDraft } from "@/modules/notifications/notifications.staff";
+import { MAX_PER_CALL } from "@/modules/notifications/notifications.service";
 import { getSchoolTimezone } from "@/modules/settings/settings.public";
 import { readTransportSettingsTx } from "@/modules/settings/settings.service";
 import { daysBetween, reachedThreshold } from "./transport-rules";
@@ -97,9 +98,12 @@ export async function runTransportDailyAlerts(now = new Date()): Promise<Transpo
   const sent = items.length ? await sentStaffAlertKeys(items.map((i) => i.key)) : new Set<string>();
   const fresh = items.filter((i) => !sent.has(i.key));
   const recipients = fresh.length ? await permissionHolderIdsTx(prisma, "transport.read") : [];
+  // 7A-M6 (KI-116): as many recipients per call as fit under deliverStaff's per-call cap (it truncates beyond it), so the
+  // run costs a few round trips instead of two per recipient (that grew with the staff count; ~100 ms each on Neon).
   let created = 0;
-  for (const userId of recipients) {
-    created += await deliverStaff(fresh.map((i): StaffNotificationDraft => ({ userId, type: i.type, title: i.title, body: i.body, link: i.link, dedupeKey: i.key })));
+  const perCall = Math.max(1, Math.floor(MAX_PER_CALL / Math.max(1, fresh.length)));
+  for (let r = 0; r < recipients.length; r += perCall) {
+    created += await deliverStaff(recipients.slice(r, r + perCall).flatMap((userId) => fresh.map((i): StaffNotificationDraft => ({ userId, type: i.type, title: i.title, body: i.body, link: i.link, dedupeKey: i.key }))));
   }
   if (recipients.length) await markStaffAlertsSent(fresh.map((i) => i.key));
   return { today, documentsDue: docs.length, licencesDue: licences.length, recipients: recipients.length, created, alreadySent: sent.size, truncated };

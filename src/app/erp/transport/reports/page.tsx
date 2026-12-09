@@ -2,7 +2,9 @@ import Link from "next/link";
 import { requireAuth } from "@/lib/auth/context";
 import { formatDateOnly } from "@/lib/format";
 import { isExportCode, TRANSPORT_REPORT_EXPORT_MESSAGES } from "@/lib/http/export-errors";
+import { RateLimitedError } from "@/lib/errors";
 import { formatIndianMoney } from "@/lib/money";
+import { enforce, RULES } from "@/lib/rate-limit";
 import { hasPermission } from "@/lib/rbac/authorize";
 import { canEditTransportSettings } from "@/modules/settings/settings.service";
 import { listLeaverAllocations } from "@/modules/transport/allocations.service";
@@ -36,8 +38,18 @@ export default async function TransportReportsPage({ searchParams }: { searchPar
   // The reconciliation re-plans every student's charges (bounded, but not free): run it only when asked.
   const check = reconcile && sp.check === "1";
   const csv = hasPermission(ctx, "export.run");
+  // KI-117 (a): each check dry-runs the charge sync for up to 2,000 students — per-user rate limit, like the fee check.
+  let limited = false;
+  if (check && session) {
+    try {
+      await enforce(RULES.transportReconciliation, ctx.userId);
+    } catch (e) {
+      if (!(e instanceof RateLimitedError)) throw e;
+      limited = true;
+    }
+  }
   const [u, leavers, rec] = session
-    ? await Promise.all([transportUtilization(ctx, session.id), listLeaverAllocations(ctx, session.id), check ? transportReconciliation(ctx, session.id) : Promise.resolve(null)])
+    ? await Promise.all([transportUtilization(ctx, session.id), listLeaverAllocations(ctx, session.id), check && !limited ? transportReconciliation(ctx, session.id) : Promise.resolve(null)])
     : [null, [], null];
   const assign = canAssignTransport(ctx) && session !== undefined && session.status !== "CLOSED";
   return (
@@ -160,6 +172,11 @@ export default async function TransportReportsPage({ searchParams }: { searchPar
             </CardContent>
           </Card>
 
+          {limited && (
+            <Alert variant="destructive" role="alert">
+              <AlertDescription>Too many checks in a short time. Please wait a few minutes and check again.</AlertDescription>
+            </Alert>
+          )}
           {reconcile && !rec && (
             <Card>
               <CardHeader>

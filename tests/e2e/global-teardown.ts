@@ -32,13 +32,54 @@ export default async function globalTeardown() {
       await client.query("ROLLBACK").catch(() => undefined);
       console.error("[e2e] portal fixtures not removed:", e instanceof Error ? e.message : "unknown");
     }
+    // 7A-M6: prove the cleanup — count every kind of synthetic row the e2e fixtures create (read only). Any leftover fails the run.
+    const leftovers = await countFixtureLeftovers(client);
+    const total = Object.values(leftovers).reduce((a, n) => a + n, 0);
+    console.log(`[e2e] fixture cleanup check: ${total} leftover synthetic row(s)${total ? ` — ${JSON.stringify(leftovers)}` : ""}`);
+    if (total > 0) throw new Error(`e2e fixture cleanup left ${total} synthetic row(s) on the Test branch: ${JSON.stringify(leftovers)}`);
   } catch (e) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw e;
   } finally {
+    removeLocalSecrets();
     await client.end();
   }
-  rmSync("playwright/.cache/e2e-credentials.json", { force: true });
-  // ui-audit.spec saved signed-in states (session cookies of the now-deleted e2e accounts).
-  for (const f of ["ui-audit-admin.json", "ui-audit-parent.json"]) rmSync(`playwright/.cache/${f}`, { force: true });
+}
+
+/** M6 review L-2: local credentials and saved sessions are removed on every exit path (also when the leftover check throws). */
+function removeLocalSecrets(): void {
+  // transport.spec and ui-audit.spec signed-in states (session cookies of the now-deleted e2e accounts).
+  for (const f of ["e2e-credentials.json", "transport-admin.json", "ui-audit-admin.json", "ui-audit-parent.json"]) {
+    try {
+      rmSync(`playwright/.cache/${f}`, { force: true });
+    } catch {
+      console.error(`[e2e] could not remove playwright/.cache/${f} — delete it by hand`); // review I-N1: never mask the run's own error
+    }
+  }
+}
+
+/** Synthetic e2e rows still present (fixture ids / "E2E" names / rows tied to E2E sessions). Read only. */
+async function countFixtureLeftovers(client: Awaited<ReturnType<typeof connectVerified>>): Promise<Record<string, number>> {
+  const e2eSessions = `SELECT id FROM academic_session WHERE name LIKE 'E2E-%' AND id ~ $1`;
+  const q: Record<string, string> = {
+    users: `SELECT count(*)::int AS n FROM "user" WHERE ${E2E_USERS_WHERE}`,
+    sessions: `SELECT count(*)::int AS n FROM (${e2eSessions}) s`,
+    students: `SELECT count(*)::int AS n FROM student WHERE id ~ $1`,
+    enrollments: `SELECT count(*)::int AS n FROM student_enrollment WHERE academic_session_id IN (${e2eSessions})`,
+    transportAllocations: `SELECT count(*)::int AS n FROM student_transport WHERE academic_session_id IN (${e2eSessions})`,
+    feeCharges: `SELECT count(*)::int AS n FROM student_fee_charge WHERE academic_session_id IN (${e2eSessions})`,
+    feeInstallments: `SELECT count(*)::int AS n FROM fee_installment WHERE id ~ $1 AND name LIKE 'E2E Audit Installment %'`,
+    routes: `SELECT count(*)::int AS n FROM transport_route WHERE id ~ $1 AND name LIKE 'E2E Audit Route %'`,
+    stops: `SELECT count(*)::int AS n FROM transport_stop WHERE id ~ $1`,
+    fareSlabs: `SELECT count(*)::int AS n FROM transport_fare_slab WHERE id ~ $1 AND name LIKE 'E2E Audit Zone %'`,
+    vehicles: `SELECT count(*)::int AS n FROM transport_vehicle WHERE id ~ $1 AND label LIKE 'E2E Audit Bus %'`,
+    crew: `SELECT count(*)::int AS n FROM transport_crew WHERE id ~ $1 AND external_name LIKE 'E2E Audit Attendant %'`,
+    classes: `SELECT count(*)::int AS n FROM school_class WHERE id ~ $1 AND name LIKE 'E2E Audit Class %'`,
+  };
+  const out: Record<string, number> = {};
+  for (const [k, sql] of Object.entries(q)) {
+    const params = sql.includes("$1") ? [FIXTURE_ID_RE] : [];
+    out[k] = (await client.query<{ n: number }>(sql, params)).rows[0]!.n;
+  }
+  return out;
 }

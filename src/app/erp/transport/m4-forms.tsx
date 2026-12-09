@@ -185,7 +185,7 @@ function RouteStopMode({ routes, v, set, fe, p }: { routes: RouteChoice[]; v: { 
   );
 }
 
-export function AllocateForm({ studentId, sessionId, routes, today }: { studentId: string; sessionId: string; routes: RouteChoice[]; today: string }) {
+export function AllocateForm({ studentId, sessionId, routes, today, q = "" }: { studentId: string; sessionId: string; routes: RouteChoice[]; today: string; q?: string }) {
   const [state, action] = useActionState(createAllocationAction, initialState);
   const { v, set, setV } = useFields({ routeId: "", stopId: "", mode: "BOTH", startOn: today });
   const setRoute = (k: "routeId" | "stopId" | "mode") => (e: { target: { value: string } }) => (k === "routeId" ? setV((x) => ({ ...x, routeId: e.target.value, stopId: "" })) : set(k)(e));
@@ -193,7 +193,7 @@ export function AllocateForm({ studentId, sessionId, routes, today }: { studentI
   const p = `a-${studentId}`;
   return (
     <form action={action} className="grid gap-3">
-      <Hidden fields={{ studentId, academicSessionId: sessionId }} />
+      <Hidden fields={{ studentId, academicSessionId: sessionId, q }} />
       <div className="grid gap-3 sm:grid-cols-2">
         <RouteStopMode routes={routes} v={v} set={setRoute} fe={fe} p={p} />
         <TextField id={`${p}-start`} label="From" name="startOn" type="date" value={v.startOn} onChange={set("startOn")} required hint="Installments due from this date are charged." error={fe.startOn} />

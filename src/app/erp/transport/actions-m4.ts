@@ -145,12 +145,24 @@ export async function reorderStopsAction(_prev: ActionState, fd: FormData): Prom
 // ── allocations ──
 const chargesText = (c: { created: number; removed: number }) => (c.created || c.removed ? ` Transport charges: ${c.created} added, ${c.removed} removed.` : "");
 
+/**
+ * 7A-M6: on success the allocate form is replaced by the change / end controls (the student now has transport), which
+ * would unmount its own success message. So go back to the same search with a fixed result code and the charge counts
+ * (integers only — no text from the URL is shown); the page announces it in a role="status" message.
+ */
 export async function createAllocationAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
-  return run(
+  let charges = { created: 0, removed: 0 };
+  const state = await run(
     createAllocationSchema,
     { studentId: formString(fd, "studentId"), academicSessionId: formString(fd, "academicSessionId"), routeId: formString(fd, "routeId"), stopId: formString(fd, "stopId"), mode: formString(fd, "mode"), startOn: formString(fd, "startOn") },
-    async (ctx, d) => `Transport allocated.${chargesText((await createAllocation(ctx, d)).charges)}`,
+    async (ctx, d) => {
+      charges = (await createAllocation(ctx, d)).charges;
+      return `Transport allocated.${chargesText(charges)}`;
+    },
   );
+  if (!state.ok) return state;
+  const back = new URLSearchParams({ session: formString(fd, "academicSessionId"), q: formString(fd, "q").slice(0, 100), done: "allocated", added: String(charges.created), removed: String(charges.removed) });
+  redirect(`/erp/transport/allocations?${back.toString()}`); // fixed path: never an open redirect
 }
 
 export async function changeAllocationAction(_prev: ActionState, fd: FormData): Promise<ActionState> {

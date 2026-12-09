@@ -28,6 +28,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
     const form = new URLSearchParams(new TextDecoder().decode(await readBodyWithLimit(request.body, MAX_FORM_BYTES, { timeoutMs: 10_000 })));
     const parsed = transportReportQuerySchema.safeParse({ report: (await params).name, academicSessionId: form.get("academicSessionId") ?? "" });
     if (!parsed.success) throw new ValidationError("Invalid report filters.");
+    // M6 review L-1: the reconciliation CSV dry-runs the same charge sync as "Check now" — share its per-user bucket.
+    if (parsed.data.report === "reconciliation") await enforce(RULES.transportReconciliation, ctx.userId);
     const { csv, fileName } = await exportTransportReport(ctx, parsed.data);
     return new Response(csv, {
       headers: {

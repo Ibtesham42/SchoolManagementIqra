@@ -80,6 +80,15 @@ export async function enrollFixtureChild(client: pg.Client, studentId: string): 
   await client.query(`INSERT INTO grade_band (id, scale_id, min_percent, grade, updated_at) VALUES ($1, $2, 0, 'A', now())`, [id(), scaleId]);
   await client.query(`INSERT INTO examination (id, academic_session_id, name, name_key, grade_scale_id, status, updated_at) VALUES ($1, $2, $3::text, lower($3::text), $4, 'MARKS_ENTRY', now())`, [examId, sessionId, `E2E Audit Exam ${tag}`, scaleId]);
   await client.query(`INSERT INTO exam_subject (id, academic_session_id, examination_id, class_subject_id, max_theory, updated_at) VALUES ($1, $2, $3, $4, 100, now())`, [id(), sessionId, examId, classSubjectId]);
+  // Phase 7A-M6: the transport detail pages (vehicle, crew, route, manifest) need one of each. The child is NOT allocated
+  // here: transport.spec allocates through the UI and checks the charge on the fees page (one un-invoiced installment).
+  const [vehicleId, crewId, slabId, routeId, stopId] = [id(), id(), id(), id(), id()];
+  await client.query(`INSERT INTO transport_vehicle (id, registration_no, label, kind, seating_capacity, ownership, updated_at) VALUES ($1, $2, $3, 'VAN', 10, 'OWNED', now())`, [vehicleId, `E2E${tag}`, `E2E Audit Bus ${tag}`]);
+  await client.query(`INSERT INTO transport_crew (id, role, external_name, updated_at) VALUES ($1, 'ATTENDANT', $2, now())`, [crewId, `E2E Audit Attendant ${tag}`]);
+  await client.query(`INSERT INTO transport_fare_slab (id, academic_session_id, name, name_key, amount, updated_at) VALUES ($1, $2, $3::text, lower($3::text), 500, now())`, [slabId, sessionId, `E2E Audit Zone ${tag}`]);
+  await client.query(`INSERT INTO transport_route (id, academic_session_id, code, name, vehicle_id, attendant_crew_id, updated_at) VALUES ($1, $2, $3, $4, $5, $6, now())`, [routeId, sessionId, `E2E${tag}`, `E2E Audit Route ${tag}`, vehicleId, crewId]);
+  await client.query(`INSERT INTO transport_stop (id, route_id, academic_session_id, name, sequence, fare_slab_id, updated_at) VALUES ($1, $2, $3, 'E2E Audit Stop', 1, $4, now())`, [stopId, routeId, sessionId, slabId]);
+  await client.query(`INSERT INTO fee_installment (id, academic_session_id, name, name_key, due_on, updated_at) VALUES ($1, $2, $3::text, lower($3::text), DATE '2030-07-10', now())`, [id(), sessionId, `E2E Audit Installment ${tag}`]);
 }
 
 /** Removes every e2e family (call after the e2e users are deleted: user.guardian_id is RESTRICT). */
@@ -95,6 +104,16 @@ export async function removePortalFixtures(client: pg.Client): Promise<number> {
   await client.query(`DELETE FROM grade_scale WHERE id ~ $1 AND name LIKE 'E2E Audit Scale %' AND NOT EXISTS (SELECT 1 FROM examination e WHERE e.grade_scale_id = grade_scale.id)`, [FIXTURE_ID_RE]);
   await client.query(`DELETE FROM class_subject WHERE id ~ $1 AND academic_session_id IN (${fixtureSessions})`, [FIXTURE_ID_RE]);
   await client.query(`DELETE FROM subject WHERE id ~ $1 AND name LIKE 'E2E Audit Subject %' AND NOT EXISTS (SELECT 1 FROM class_subject c WHERE c.subject_id = subject.id)`, [FIXTURE_ID_RE]);
+  // Phase 7A-M6 transport fixture (children first; vehicle / crew only when no route still uses them).
+  // Rows written through the UI (transport.spec) have ordinary ids: scoped by fixture student and fixture session instead.
+  await client.query(`DELETE FROM student_fee_charge WHERE student_id = ANY($2) AND academic_session_id IN (${fixtureSessions})`, [FIXTURE_ID_RE, studentIds]);
+  await client.query(`DELETE FROM fee_installment WHERE id ~ $1 AND name LIKE 'E2E Audit Installment %' AND academic_session_id IN (${fixtureSessions})`, [FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM student_transport WHERE student_id = ANY($2) AND academic_session_id IN (${fixtureSessions})`, [FIXTURE_ID_RE, studentIds]);
+  await client.query(`DELETE FROM transport_stop WHERE id ~ $1 AND academic_session_id IN (${fixtureSessions})`, [FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM transport_route WHERE id ~ $1 AND name LIKE 'E2E Audit Route %' AND academic_session_id IN (${fixtureSessions})`, [FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM transport_fare_slab WHERE id ~ $1 AND name LIKE 'E2E Audit Zone %' AND academic_session_id IN (${fixtureSessions})`, [FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM transport_crew WHERE id ~ $1 AND external_name LIKE 'E2E Audit Attendant %' AND NOT EXISTS (SELECT 1 FROM transport_route r WHERE r.driver_crew_id = transport_crew.id OR r.attendant_crew_id = transport_crew.id)`, [FIXTURE_ID_RE]);
+  await client.query(`DELETE FROM transport_vehicle WHERE id ~ $1 AND label LIKE 'E2E Audit Bus %' AND NOT EXISTS (SELECT 1 FROM transport_route r WHERE r.vehicle_id = transport_vehicle.id)`, [FIXTURE_ID_RE]);
   await client.query(`DELETE FROM student_enrollment WHERE student_id = ANY($1) AND id ~ $2`, [studentIds, FIXTURE_ID_RE]);
   await client.query(`DELETE FROM section WHERE id ~ $1 AND code LIKE 'E2E%' AND academic_session_id IN (SELECT id FROM academic_session WHERE name LIKE 'E2E-%' AND id ~ $1)`, [FIXTURE_ID_RE]);
   await client.query(`DELETE FROM school_class WHERE id ~ $1 AND name LIKE 'E2E Audit Class %' AND NOT EXISTS (SELECT 1 FROM section s WHERE s.class_id = school_class.id)`, [FIXTURE_ID_RE]);

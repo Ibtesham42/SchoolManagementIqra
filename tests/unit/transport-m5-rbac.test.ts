@@ -90,4 +90,13 @@ describe("7A-M5 RBAC (table-driven over the catalog)", () => {
     const svc = readFileSync(new URL("../../src/modules/transport/transport-reports.service.ts", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
     expect(svc).not.toMatch(/phone|dob:|address|licenceNo|licence_no|aadhaar/i);
   });
+
+  it("M6 review L-1: the reconciliation CSV shares the per-user reconciliation limit with the page, enforced before the export runs", () => {
+    const route = readFileSync(new URL("../../src/app/api/v1/transport/reports/[name]/export/route.ts", import.meta.url), "utf8");
+    const gate = route.indexOf('if (parsed.data.report === "reconciliation") await enforce(RULES.transportReconciliation, ctx.userId)');
+    expect(gate).toBeGreaterThan(route.indexOf("transportReportQuerySchema.safeParse"));
+    expect(gate).toBeLessThan(route.indexOf("exportTransportReport("));
+    const page = readFileSync(new URL("../../src/app/erp/transport/reports/page.tsx", import.meta.url), "utf8");
+    expect(page).toContain("enforce(RULES.transportReconciliation, ctx.userId)");
+  });
 });

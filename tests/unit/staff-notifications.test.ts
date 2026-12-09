@@ -88,7 +88,7 @@ describe("daily alerts: one alert per threshold (dedupe key carries the threshol
   it("KI-115: sent stages are skipped; markers are written only after delivery and only when someone received it (source)", () => {
     const src = read("src", "modules", "transport", "transport-alerts.service.ts");
     const skip = src.indexOf("!sent.has(i.key)");
-    const deliver = src.indexOf("await deliverStaff(fresh");
+    const deliver = src.indexOf("await deliverStaff(recipients.slice("); // 7A-M6: one call per group of recipients
     const mark = src.indexOf("if (recipients.length) await markStaffAlertsSent(fresh");
     expect(skip).toBeGreaterThan(0);
     expect(deliver).toBeGreaterThan(skip);
