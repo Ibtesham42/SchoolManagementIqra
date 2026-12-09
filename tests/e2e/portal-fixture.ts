@@ -97,6 +97,8 @@ export async function removePortalFixtures(client: pg.Client): Promise<number> {
   const studentIds = rows.map((r) => r.id);
   // KI-031 audit fixture (enrollFixtureChild), children first: exam rows of fixture sessions, enrollments, sections, classes.
   const fixtureSessions = `SELECT id FROM academic_session WHERE name LIKE 'E2E-%' AND id ~ $1`;
+  // KI-119 marks-xlsx.spec saves a mark through the UI (ordinary ids): scoped by the fixture exam subjects (RESTRICT FKs → first).
+  await client.query(`DELETE FROM examination_marks WHERE marks_sheet_id IN (SELECT ms.id FROM marks_sheet ms WHERE ms.exam_subject_id IN (SELECT id FROM exam_subject WHERE id ~ $1 AND academic_session_id IN (${fixtureSessions})))`, [FIXTURE_ID_RE]);
   await client.query(`DELETE FROM marks_sheet WHERE exam_subject_id IN (SELECT id FROM exam_subject WHERE id ~ $1 AND academic_session_id IN (${fixtureSessions}))`, [FIXTURE_ID_RE]);
   await client.query(`DELETE FROM exam_subject WHERE id ~ $1 AND academic_session_id IN (${fixtureSessions})`, [FIXTURE_ID_RE]);
   await client.query(`DELETE FROM examination WHERE id ~ $1 AND name LIKE 'E2E Audit Exam %' AND academic_session_id IN (${fixtureSessions})`, [FIXTURE_ID_RE]);

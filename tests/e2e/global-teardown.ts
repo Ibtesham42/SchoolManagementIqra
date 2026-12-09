@@ -49,7 +49,7 @@ export default async function globalTeardown() {
 /** M6 review L-2: local credentials and saved sessions are removed on every exit path (also when the leftover check throws). */
 function removeLocalSecrets(): void {
   // transport.spec and ui-audit.spec signed-in states (session cookies of the now-deleted e2e accounts).
-  for (const f of ["e2e-credentials.json", "transport-admin.json", "ui-audit-admin.json", "ui-audit-parent.json"]) {
+  for (const f of ["e2e-credentials.json", "transport-admin.json", "marks-admin.json", "ui-audit-admin.json", "ui-audit-parent.json"]) {
     try {
       rmSync(`playwright/.cache/${f}`, { force: true });
     } catch {
@@ -75,6 +75,8 @@ async function countFixtureLeftovers(client: Awaited<ReturnType<typeof connectVe
     vehicles: `SELECT count(*)::int AS n FROM transport_vehicle WHERE id ~ $1 AND label LIKE 'E2E Audit Bus %'`,
     crew: `SELECT count(*)::int AS n FROM transport_crew WHERE id ~ $1 AND external_name LIKE 'E2E Audit Attendant %'`,
     classes: `SELECT count(*)::int AS n FROM school_class WHERE id ~ $1 AND name LIKE 'E2E Audit Class %'`,
+    marksSheets: `SELECT count(*)::int AS n FROM marks_sheet WHERE academic_session_id IN (${e2eSessions})`,
+    examMarks: `SELECT count(*)::int AS n FROM examination_marks WHERE academic_session_id IN (${e2eSessions})`,
   };
   const out: Record<string, number> = {};
   for (const [k, sql] of Object.entries(q)) {

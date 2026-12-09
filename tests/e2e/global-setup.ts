@@ -65,7 +65,7 @@ export default async function globalSetup() {
   }
   const client = await connectVerified(env);
   rmSync("ui-audit/findings", { recursive: true, force: true }); // ui-audit.spec: this run's findings only
-  for (const f of ["ui-audit-admin.json", "ui-audit-parent.json", "transport-admin.json"]) rmSync(`playwright/.cache/${f}`, { force: true }); // stale sessions
+  for (const f of ["ui-audit-admin.json", "ui-audit-parent.json", "transport-admin.json", "marks-admin.json"]) rmSync(`playwright/.cache/${f}`, { force: true }); // stale sessions
   const creds: Record<string, { admin: string; readyAdmin: string; teacher: string; password: string; newPassword: string; portal?: PortalFixture }> = {};
   const password = `E2e-${randomBytes(9).toString("base64url")}`;
   const hash = await hashPassword(password); // outside the transaction (Argon2 is slow)

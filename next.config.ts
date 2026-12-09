@@ -14,7 +14,9 @@ const nextConfig: NextConfig = {
   // Portable deployment: a self-contained Node server that runs on any host (ADR-016).
   output: "standalone",
   poweredByHeader: false,
-  serverExternalPackages: ["@node-rs/argon2", "pg"],
+  // KI-119: exceljs is loaded from node_modules at run time, not bundled — its unzipper 0.12 (security override) has a
+  // lazy require("@aws-sdk/client-s3") in an S3 helper the app never calls, which the bundler can't resolve.
+  serverExternalPackages: ["@node-rs/argon2", "pg", "exceljs"],
   // KI-056: standalone tracing copies sharp's .node binary but not the libvips shared libraries it loads
   // (Windows: libvips-42.dll, libvips-cpp-*.dll; Linux: the separate @img/sharp-libvips-* package), so
   // sharp failed to load in .next/standalone. Include the installed @img platform packages for the API

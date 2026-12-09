@@ -10,6 +10,10 @@
 
 ## Log
 
+### 2026-12-09 — KI-119: `unzipper` Zip Slip advisory fixed (owner-approved separate commit)
+- `overrides.exceljs.unzipper = 0.12.5`; `exceljs` in `serverExternalPackages` (unzipper 0.12's lazy `@aws-sdk/client-s3` require broke the bundle). `npm audit --audit-level=high` ✓ (15 moderate, unchanged); lint, typecheck, check:deps ✓; unit 126 / 3,356 ✓; production build ✓ (standalone unzipper 0.12.5).
+- **New browser test `tests/e2e/marks-xlsx.spec.ts` on Test:** XLSX template download → fill → upload → preview → confirm → mark saved (read-only DB check) and shown; axe / overflow clean. Fixture cleanup removes the saved marks sheet and mark first (RESTRICT FKs); the leftover check now counts marks sheets and marks — 0 leftovers.
+
 ### 2026-12-09 — **Phase 7A Transport formally CLOSED** (owner approval)
 - M1–M6 closed. Commits on `feat/phase7a-transport` (pushed; **not merged** — `main` stays at `feda713`): `d1dd282` M1 + M2, `e1c046a` M3, `2f13f34` M4, `deddd9c` merge of `main` (Phases 1–6 closure), `ce603f4` M5, `e1deefc` M6. Final security review of M6: **GO** (0 Critical / High / Medium; Lows fixed).
 - **Not passed:** the full integration regression across all 56 files. It is blocked by the Test database's health (latency, exhausted fixture years, synthetic leftovers) — **KI-118 stays open**; a cleanup dry run is pending owner review. Transport's own suites (34 / 34), screen audit and journey passed on the final code.
