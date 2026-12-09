@@ -113,7 +113,7 @@
 - **Tests:** IDOR tests (parent A can't see child of parent B), e2e on phones.
 - **Completion criteria:** portal journeys pass on mobile; RBAC matrix green.
 
-## 9. Phase 7 — School Operations · **In Progress** (PHASE_7_PLAN.md; O1–O37 approved 2026-11-26; 7A Transport M1–M5 on branch `feat/phase7a-transport` (pushed, not merged); M6 verified (transport suites 34 / 34, screen audit, journey; uncommitted, awaiting owner approval); full regression blocked by the Test environment (KI-118); next 7B Library)
+## 9. Phase 7 — School Operations · **In Progress** (PHASE_7_PLAN.md; O1–O37 approved 2026-11-26; **7A Transport CLOSED 2026-12-09** (owner approval; M1–M6 on `feat/phase7a-transport`, M6 = `e1deefc`, security review GO; not merged to `main`). The full integration regression has **not** passed — KI-118 (Test database health) stays open. Next: 7B Library)
 - **Objectives:** day-to-day operations beyond academics and finance.
 - **Features:** transport (vehicles, documents & expiry alerts, routes/stops, student allocation, transport fee), library (catalogue, copies, issue/return, fines), inventory & assets (maintenance, disposal), certificates (bonafide, character, transfer), school documents, school events (internal), remaining import/export reports.
 - **Dependencies:** Phases 2, 3, 5.
