@@ -4,7 +4,7 @@ import { audit, type AuditActor } from "@/lib/audit";
 import { toCsv } from "@/lib/csv";
 import { ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import { moneyString, sumMoney } from "@/lib/money";
-import { authorize, hasPermission, scopeFor, type AuthContext } from "@/lib/rbac/authorize";
+import { authorizeExport, authorize, hasPermission, scopeFor, type AuthContext } from "@/lib/rbac/authorize";
 import { sessionFacts } from "@/modules/academic/academic.tx";
 import { enrollmentSummary, lockStudentShared, sessionEnrollmentsOf } from "@/modules/students/enrollment-reads.tx";
 import { resyncStudentChargesTx } from "./allocation-sync.tx";
@@ -218,7 +218,7 @@ export const REPORT_FILE: Record<TransportReportQuery["report"], string> = { uti
 export { MODE_LABEL };
 
 export async function exportTransportReport(ctx: AuthContext, q: TransportReportQuery): Promise<{ csv: string; rows: number; fileName: string }> {
-  authorize(ctx, "export.run");
+  authorizeExport(ctx);
   assertTransportRead(ctx);
   const t = await reportTable(ctx, q);
   if (t.rows.length > MAX_CSV_ROWS) throw new ConflictError(`This report has more than ${MAX_CSV_ROWS} rows; it can't be exported in one file.`);

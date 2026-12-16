@@ -1,5 +1,6 @@
-import type { Tx } from "@/lib/db";
+import type { prisma, Tx } from "@/lib/db";
 import { ValidationError } from "@/lib/errors";
+import { normalizeName } from "@/modules/students/person-fields";
 
 /**
  * Transaction helpers other modules call (PHASE_3_PLAN.md §6). No authorization here — the calling service has
@@ -76,4 +77,79 @@ export async function crewEligibleEmployeesTx(tx: Tx, query: string, take = 20):
     take: Math.min(take, 50),
     select: { id: true, fullName: true, employeeCode: true },
   });
+}
+
+/**
+ * Phase 7B-M3 (L2): staff as library borrowers — any staff type; directory tier only (name, code, employment status).
+ * No authorization here: the library service authorized `library.issue` / `library.manage` at ALL first.
+ */
+export type LibraryBorrowerEmployee = { id: string; fullName: string; employeeCode: string; employmentStatus: "ACTIVE" | "ON_LEAVE" | "RESIGNED" | "TERMINATED" | "RETIRED" };
+
+export async function searchLibraryBorrowerEmployeesTx(db: Tx | typeof prisma, query: string, take = 20): Promise<LibraryBorrowerEmployee[]> {
+  const q = query.normalize("NFKC").trim().slice(0, 60);
+  if (q.length < 2) return [];
+  const lower = normalizeName(q).replace(/[\\%_]/g, (c) => `\\${c}`);
+  return db.employee.findMany({
+    where: { deletedAt: null, OR: [{ employeeCode: { equals: q.toUpperCase() } }, { fullNameNormalized: { contains: lower } }] },
+    orderBy: [{ fullName: "asc" }, { id: "asc" }],
+    take: Math.min(take, 50),
+    select: { id: true, fullName: true, employeeCode: true, employmentStatus: true },
+  });
+}
+
+/** Directory facts of one staff borrower (any status), or null when missing / removed. */
+export async function libraryBorrowerEmployeeTx(db: Tx | typeof prisma, employeeId: string): Promise<LibraryBorrowerEmployee | null> {
+  return db.employee.findFirst({ where: { id: employeeId, deletedAt: null }, select: { id: true, fullName: true, employeeCode: true, employmentStatus: true } });
+}
+
+/** FOR SHARE on the staff row (a concurrent leaving waits for the loan to commit). Null when missing / removed. */
+export async function lockLibraryBorrowerEmployeeTx(tx: Tx, employeeId: string): Promise<LibraryBorrowerEmployee | null> {
+  await tx.$queryRaw`SELECT set_config('lock_timeout', '5s', true) AS lock_timeout`;
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM employee WHERE id = ${employeeId} AND deleted_at IS NULL FOR SHARE`;
+  return rows.length ? libraryBorrowerEmployeeTx(tx, employeeId) : null;
+}
+
+/** Labels for staff borrowers in lists (any status, removed ones absent). */
+export async function libraryEmployeeLabelsTx(db: Tx | typeof prisma, ids: readonly string[]): Promise<Map<string, { employeeCode: string; fullName: string }>> {
+  const out = new Map<string, { employeeCode: string; fullName: string }>();
+  for (let i = 0; i < ids.length; i += 1000) {
+    const rows = await db.employee.findMany({ where: { id: { in: ids.slice(i, i + 1000) }, deletedAt: null }, select: { id: true, employeeCode: true, fullName: true } });
+    for (const r of rows) out.set(r.id, { employeeCode: r.employeeCode, fullName: r.fullName });
+  }
+  return out;
+}
+
+/**
+ * Phase 7D: the same minimal staff lookups (id, code, name, employment status — no contact or personal data) for
+ * inventory issue-to and asset custodians. No authorization: the caller authorized inventory.manage.
+ */
+export const searchStaffForRecordsTx = searchLibraryBorrowerEmployeesTx;
+export const staffForRecordsTx = libraryBorrowerEmployeeTx;
+export const lockStaffForRecordsTx = lockLibraryBorrowerEmployeeTx;
+export const staffLabelsTx = libraryEmployeeLabelsTx;
+
+/** Phase 7D picker: ACTIVE staff (id, code, name only), name order, capped. No authorization (caller holds inventory.manage). */
+export async function activeStaffOptionsTx(db: Tx | typeof prisma, take = 500): Promise<{ id: string; label: string }[]> {
+  const rows = await db.employee.findMany({ where: { deletedAt: null, employmentStatus: "ACTIVE" }, orderBy: [{ fullName: "asc" }, { id: "asc" }], take: Math.min(take, 1000), select: { id: true, fullName: true, employeeCode: true } });
+  return rows.map((r) => ({ id: r.id, label: `${r.fullName} (${r.employeeCode})` }));
+}
+
+/**
+ * Phase 7F-M3 (asset register import): current staff (ACTIVE, not removed) by employee code, for custodians. With
+ * `lock`, the rows are taken FOR SHARE in id order (inside the importer's transaction) so they can't leave mid-import.
+ */
+export async function currentStaffByCodesTx(db: Tx | typeof prisma, codes: readonly string[], lock = false): Promise<Map<string, string>> {
+  if (codes.length === 0) return new Map();
+  // Case-insensitive: callers pass upper-cased codes, but nothing in the database forces a stored code to upper case.
+  const rows = await db.employee.findMany({ where: { employeeCode: { in: [...codes], mode: "insensitive" }, employmentStatus: "ACTIVE", deletedAt: null }, select: { id: true, employeeCode: true }, take: codes.length * 2 });
+  if (lock && rows.length) {
+    // Review 7F-M3 M1: lock, then keep only rows still current IN THE SAME statement (a termination that committed
+    // while this waited is seen after the lock), as createAsset's lockStaffForRecordsTx re-check does.
+    const ids = rows.map((r) => r.id).sort();
+    const still = new Set(
+      (await (db as Tx).$queryRaw<{ id: string }[]>`SELECT id FROM employee WHERE id = ANY(${ids}) AND deleted_at IS NULL AND employment_status = 'ACTIVE' ORDER BY id FOR SHARE`).map((r) => r.id),
+    );
+    return new Map(rows.filter((r) => still.has(r.id)).map((r) => [r.employeeCode.toUpperCase(), r.id]));
+  }
+  return new Map(rows.map((r) => [r.employeeCode.toUpperCase(), r.id]));
 }

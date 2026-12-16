@@ -16,6 +16,7 @@ import type { ConcessionInput } from "./fee-calc";
 import { billableInstallments, sessionGeneratesInvoices } from "./fee-rules";
 import { assertFeeRead, assertFeeSetupRead, authorizeFeeWrite } from "./fees.policy";
 import { lockFeeSetup, lockFeeStudent } from "./fees.tx";
+import { postLibraryFineTx } from "./library-charges.tx";
 import { buildInvoice, repriceItems, type BuiltInvoice, type ChargeLine, type StructureLine } from "./invoice-build";
 import type { CancelInvoiceInput, GenerateInvoicesInput } from "./invoices.schemas";
 
@@ -219,6 +220,15 @@ export async function cancelInvoice(ctx: AuthContext, input: CancelInvoiceInput)
         // the transport sync below rebuilds it from the student's CURRENT allocations at the CURRENT fare.
         if (charge.source === "TRANSPORT") {
           dropped.push(charge.id);
+          continue;
+        }
+        // Phase 7B-M4 (O12): a LIBRARY charge goes back to the student's next un-invoiced installment (usually this one
+        // again). With none, the fine waits in the library register as "to post" (CHARGED, no live charge) and is
+        // posted from there later — it is never lost and never billed twice (one live charge per fine, DB-enforced).
+        if (charge.source === "LIBRARY" && charge.sourceRef) {
+          const r = await postLibraryFineTx(tx, actorOf(ctx), { fineId: charge.sourceRef, note: charge.note, studentId: charge.studentId, amount: charge.amount.toString(), sessionIds: [charge.academicSessionId] });
+          if (r.chargeId) recreated.push(r.chargeId);
+          else dropped.push(charge.id);
           continue;
         }
         const e = await enrollmentSummary(tx, charge.studentId, charge.academicSessionId);

@@ -4,7 +4,7 @@ import { toCsv } from "@/lib/csv";
 import { isTransactionBusy } from "@/lib/db-errors";
 import { ConflictError, ForbiddenError, NotFoundError, ServiceBusyError } from "@/lib/errors";
 import { todayInTimeZone } from "@/lib/format";
-import { authorize, hasPermission, scopeFor, type AuthContext } from "@/lib/rbac/authorize";
+import { authorizeExport, authorize, hasPermission, scopeFor, type AuthContext } from "@/lib/rbac/authorize";
 import type { Prisma } from "@/generated/prisma/client";
 import { lockSectionForUpdate, lockSessionShared } from "@/modules/academic/academic.tx";
 import { readStoredFile } from "@/modules/files/files.service";
@@ -419,7 +419,7 @@ export const EXPORT_HEADER = [
  * Audited with the filters and the row count — never the data. The route rate-limits the caller.
  */
 export async function exportStudentRows(ctx: AuthContext, input: ExportStudentsInput) {
-  authorize(ctx, "export.run");
+  authorizeExport(ctx);
   if (authorize(ctx, "admission.read") !== "ALL") throw new ForbiddenError();
   const scope = readScope(ctx);
   const where = directoryWhere(scope, ctx.userId, input);

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { canImportEmployees } from "@/modules/hr/employee-import.service";
 import { Download, UserPlus } from "lucide-react";
 import { requireAuth } from "@/lib/auth/context";
 import { hasPermission } from "@/lib/rbac/authorize";
@@ -100,11 +101,18 @@ export default async function EmployeesPage({
         description="Teaching and non-teaching staff. Each person has one record and a permanent employee ID."
         actions={
           canManage ? (
-            <Button asChild className="w-full sm:w-fit">
-              <Link href="/erp/hr/employees/new">
-                <UserPlus aria-hidden="true" /> Register employee
-              </Link>
-            </Button>
+            <div className="flex w-full flex-col gap-2 sm:w-fit sm:flex-row">
+              {canImportEmployees(ctx) && (
+                <Button asChild variant="outline" className="w-full sm:w-fit">
+                  <Link href="/erp/hr/employees/import">Import staff</Link>
+                </Button>
+              )}
+              <Button asChild className="w-full sm:w-fit">
+                <Link href="/erp/hr/employees/new">
+                  <UserPlus aria-hidden="true" /> Register employee
+                </Link>
+              </Button>
+            </div>
           ) : undefined
         }
       />

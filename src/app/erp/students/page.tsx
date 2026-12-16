@@ -14,6 +14,7 @@ import { NotPermitted } from "@/components/erp/not-permitted";
 import { PageHeader } from "@/components/erp/page-header";
 import { StudentStatusBadge } from "./parts";
 import { canManageFamilyAccess } from "@/modules/students/family-accounts.service";
+import { canImportStudents } from "@/modules/students/student-import.service";
 
 export const metadata = { title: "Students" };
 
@@ -57,10 +58,19 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
         title="Students"
         description={classTeacherView ? "Students of the sections where you are the class teacher." : "Registered students. New students are added by approving an admission."}
         actions={
-          canManageFamilyAccess(ctx) ? (
-            <Button asChild variant="outline" className="w-full sm:w-auto">
-              <Link href="/erp/students/portal-accounts">Parent portal accounts</Link>
-            </Button>
+          canManageFamilyAccess(ctx) || canImportStudents(ctx) ? (
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+              {canImportStudents(ctx) && (
+                <Button asChild variant="outline" className="w-full sm:w-auto">
+                  <Link href="/erp/students/import">Import students</Link>
+                </Button>
+              )}
+              {canManageFamilyAccess(ctx) && (
+                <Button asChild variant="outline" className="w-full sm:w-auto">
+                  <Link href="/erp/students/portal-accounts">Parent portal accounts</Link>
+                </Button>
+              )}
+            </div>
           ) : undefined
         }
       />

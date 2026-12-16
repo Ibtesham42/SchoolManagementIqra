@@ -419,7 +419,7 @@ export async function removeCharge(ctx: AuthContext, input: ConcessionRefInput) 
       if (rows.length === 0) throw new NotFoundError("Charge not found.");
       const c = await tx.studentFeeCharge.findUniqueOrThrow({ where: { id: input.id }, select: { version: true, source: true, academicSessionId: true, studentId: true, installmentId: true, categoryId: true, amount: true, invoiceItem: { select: { id: true } } } });
       if (c.version !== input.version) throw stale("charge");
-      if (c.source !== "MANUAL") throw new ConflictError("Transport charges are managed by transport.");
+      if (c.source !== "MANUAL") throw new ConflictError(c.source === "LIBRARY" ? "Library charges are managed by the library (waive the fine there)." : "Transport charges are managed by transport.");
       if (c.invoiceItem) throw new ConflictError("This charge is already on an invoice.");
       await writableSession(tx, c.academicSessionId);
       await tx.studentFeeCharge.update({ where: { id: input.id }, data: { deletedAt: new Date(), version: { increment: 1 } } });

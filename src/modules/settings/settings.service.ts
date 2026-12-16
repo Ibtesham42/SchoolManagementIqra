@@ -27,7 +27,7 @@ import type {
   PortalPaymentSettingsInput,
   SchoolProfileInput,
 } from "./settings.schemas";
-import { portalSettingsSchema, readPortalSettings, readTransportSettings, transportSettingsSchema, type TransportSettings, type TransportSettingsFormInput } from "./settings.schemas";
+import { portalSettingsSchema, readLibrarySettings, readPortalSettings, readTransportSettings, transportSettingsSchema, type LibrarySettings, type TransportSettings, type TransportSettingsFormInput } from "./settings.schemas";
 import {
   assertCanBeCurrent,
   assertEditable,
@@ -281,6 +281,16 @@ export async function readEmployeeSettings(tx: Tx) {
     employeeCodeFormat:
       typeof formats.employeeCode === "string" ? formats.employeeCode : null,
   };
+}
+
+/**
+ * Phase 7B-M2: what the library catalogue needs to number copies (O14), read INSIDE the caller's transaction (the library
+ * service has authorized its own operation). `accessionFormat` null = the library default.
+ */
+export async function readLibraryNumberingTx(tx: Tx) {
+  const row = await tx.schoolSetting.findUnique({ where: { id: SETTINGS_ID }, select: { shortCode: true, idFormats: true } });
+  const formats = row?.idFormats && typeof row.idFormats === "object" && !Array.isArray(row.idFormats) ? (row.idFormats as Record<string, unknown>) : {};
+  return { shortCode: row?.shortCode ?? null, accessionFormat: typeof formats.libraryAccession === "string" ? formats.libraryAccession : null };
 }
 
 // ───────────────────────────── Staff weekly off (Phase 3B, L3) ─────────────────────────────
@@ -818,4 +828,142 @@ export async function updateTransportSettings(ctx: AuthContext, input: Transport
     await tx.schoolSetting.update({ where: { id: SETTINGS_ID }, data: { features: { ...features, transport: next } as Prisma.InputJsonValue } });
     await audit(tx, actorOf(ctx), { action: "settings.transport_update", entityType: "SchoolSetting", entityId: SETTINGS_ID, before, after: next });
   });
+}
+
+// ───────────────────────────── Phase 7B: library block (features.library) ─────────────────────────────
+
+/**
+ * What the library desk needs, read INSIDE the caller's transaction (the library service authorized its own operation):
+ * the rules (O11, O15), the current academic session (loans are session-scoped, rule 8) and the school time zone.
+ */
+export async function readLibraryDeskTx(tx: Tx | typeof prisma): Promise<{ settings: LibrarySettings; currentSessionId: string | null; timezone: string }> {
+  const row = await tx.schoolSetting.findUnique({ where: { id: SETTINGS_ID }, select: { features: true, currentAcademicSessionId: true, timezone: true } });
+  return { settings: readLibrarySettings(row?.features), currentSessionId: row?.currentAcademicSessionId ?? null, timezone: row?.timezone ?? "Asia/Kolkata" };
+}
+
+/** Who may change `features.library`: `library.manage` at ALL (the librarian owns it) or `settings.manage`. Never a portal account. */
+export function canEditLibrarySettings(ctx: AuthContext): boolean {
+  if (ctx.portal) return false;
+  return (hasPermission(ctx, "library.manage") && scopeFor(ctx, "library.manage") === "ALL") || hasPermission(ctx, "settings.manage");
+}
+
+/** Saves `features.library` (other keys kept), audited before / after (non-sensitive configuration). */
+export async function updateLibrarySettings(ctx: AuthContext, next: LibrarySettings) {
+  if (!canEditLibrarySettings(ctx)) throw new ForbiddenError();
+  await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM school_setting WHERE id = ${SETTINGS_ID} FOR UPDATE`;
+    if (locked.length === 0) throw new ConflictError("Save the school profile before changing library settings.");
+    const row = await tx.schoolSetting.findUniqueOrThrow({ where: { id: SETTINGS_ID }, select: { features: true } });
+    const features = row.features && typeof row.features === "object" && !Array.isArray(row.features) ? (row.features as Record<string, unknown>) : {};
+    const before = readLibrarySettings(features);
+    if (jsonEqual(before, next)) return;
+    await tx.schoolSetting.update({ where: { id: SETTINGS_ID }, data: { features: { ...features, library: next } as Prisma.InputJsonValue } });
+    await audit(tx, actorOf(ctx), { action: "settings.library_update", entityType: "SchoolSetting", entityId: SETTINGS_ID, before, after: next });
+  });
+}
+
+// ───────────────────────────── Phase 7C: certificate formats (idFormats.cert*) + features.certificates ─────────────────────────────
+
+export interface CertificateSettings {
+  formats: { certBonafide: string | null; certCharacter: string | null; certTransfer: string | null };
+  /** O22: block a TC while dues / loans / transport are outstanding. Default off (the school confirms its legal position). */
+  tcRequiresClearance: boolean;
+  shortCode: string | null;
+  timezone: string | null;
+  currentSessionId: string | null;
+  currentSessionName: string | null;
+}
+
+/** For the certificates service (no authorization here: the caller authorizes). `lock` takes the settings row FOR UPDATE. */
+export async function readCertificateSettingsTx(tx: Tx | typeof prisma, lock: "none" | "share" | "update" = "none"): Promise<CertificateSettings> {
+  if (lock === "update") await (tx as Tx).$queryRaw`SELECT id FROM school_setting WHERE id = ${SETTINGS_ID} FOR UPDATE`;
+  if (lock === "share") await (tx as Tx).$queryRaw`SELECT id FROM school_setting WHERE id = ${SETTINGS_ID} FOR SHARE`;
+  const row = await tx.schoolSetting.findUnique({
+    where: { id: SETTINGS_ID },
+    select: { idFormats: true, features: true, shortCode: true, timezone: true, currentAcademicSessionId: true, currentAcademicSession: { select: { name: true } } },
+  });
+  const f = formatsOf(row?.idFormats);
+  const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+  const certs = formatsOf(formatsOf(row?.features).certificates);
+  return {
+    formats: { certBonafide: str(f.certBonafide), certCharacter: str(f.certCharacter), certTransfer: str(f.certTransfer) },
+    tcRequiresClearance: certs.tcRequiresClearance === true,
+    shortCode: row?.shortCode ?? null,
+    timezone: row?.timezone ?? null,
+    currentSessionId: row?.currentAcademicSessionId ?? null,
+    currentSessionName: row?.currentAcademicSession?.name ?? null,
+  };
+}
+
+/** Longest session name, for format length checks. */
+export async function longestSessionNameTx(tx: Tx | typeof prisma): Promise<string> {
+  const sessions = await tx.academicSession.findMany({ select: { name: true }, take: 200 });
+  return sessions.reduce((a, s) => (s.name.length > a.length ? s.name : a), "2026-27");
+}
+
+/**
+ * Writes the certificate formats and the clearance switch, inside the caller's transaction, after the caller has
+ * authorized and validated (certificates.service `updateCertificateSettings`) and locked the row via
+ * `readCertificateSettingsTx(tx, "update")`. Audited; no-op when unchanged.
+ */
+export async function writeCertificateSettingsTx(
+  tx: Tx,
+  ctx: AuthContext,
+  next: { formats: CertificateSettings["formats"]; tcRequiresClearance: boolean },
+): Promise<boolean> {
+  const row = await tx.schoolSetting.findUnique({ where: { id: SETTINGS_ID }, select: { idFormats: true, features: true } });
+  if (!row) throw new ConflictError("Save the school profile before setting certificate numbers.");
+  const formats = formatsOf(row.idFormats);
+  const features = formatsOf(row.features);
+  const certBlock = formatsOf(features.certificates);
+  const before = {
+    formats: { certBonafide: formats.certBonafide ?? null, certCharacter: formats.certCharacter ?? null, certTransfer: formats.certTransfer ?? null },
+    tcRequiresClearance: certBlock.tcRequiresClearance === true,
+  };
+  if (jsonEqual(before, next)) return false;
+  const nextFormats: Record<string, unknown> = { ...formats };
+  for (const [k, v] of Object.entries(next.formats)) {
+    if (v === null) delete nextFormats[k];
+    else nextFormats[k] = v;
+  }
+  await tx.schoolSetting.update({
+    where: { id: SETTINGS_ID },
+    data: { idFormats: nextFormats as Prisma.InputJsonValue, features: { ...features, certificates: { ...certBlock, tcRequiresClearance: next.tcRequiresClearance } } as Prisma.InputJsonValue },
+  });
+  await audit(tx, actorOf(ctx), { action: "settings.certificate_update", entityType: "SchoolSetting", entityId: SETTINGS_ID, before, after: next });
+  return true;
+}
+
+// ───────────────────────────── Phase 7D: asset tag format (idFormats.assetTag, O19) ─────────────────────────────
+
+/** For the inventory service (no authorization here). `lock` takes the settings row FOR UPDATE / FOR SHARE. */
+export async function readAssetTagSettingsTx(tx: Tx | typeof prisma, lock: "none" | "share" | "update" = "none") {
+  if (lock === "update") await (tx as Tx).$queryRaw`SELECT id FROM school_setting WHERE id = ${SETTINGS_ID} FOR UPDATE`;
+  if (lock === "share") await (tx as Tx).$queryRaw`SELECT id FROM school_setting WHERE id = ${SETTINGS_ID} FOR SHARE`;
+  const row = await tx.schoolSetting.findUnique({ where: { id: SETTINGS_ID }, select: { idFormats: true, shortCode: true, timezone: true } });
+  const f = formatsOf(row?.idFormats);
+  return { assetTag: typeof f.assetTag === "string" && f.assetTag !== "" ? f.assetTag : null, shortCode: row?.shortCode ?? null, timezone: row?.timezone ?? null };
+}
+
+/** Writes idFormats.assetTag inside the caller's transaction after it authorized, validated and locked the row. Audited. */
+export async function writeAssetTagFormatTx(tx: Tx, ctx: AuthContext, next: string | null): Promise<boolean> {
+  const row = await tx.schoolSetting.findUnique({ where: { id: SETTINGS_ID }, select: { idFormats: true } });
+  if (!row) throw new ConflictError("Save the school profile before setting the asset tag format.");
+  const formats = formatsOf(row.idFormats);
+  const before = typeof formats.assetTag === "string" ? formats.assetTag : null;
+  if (before === next) return false;
+  const nextFormats: Record<string, unknown> = { ...formats };
+  if (next === null) delete nextFormats.assetTag;
+  else nextFormats.assetTag = next;
+  await tx.schoolSetting.update({ where: { id: SETTINGS_ID }, data: { idFormats: nextFormats as Prisma.InputJsonValue } });
+  await audit(tx, actorOf(ctx), { action: "settings.asset_tag_format_update", entityType: "SchoolSetting", entityId: SETTINGS_ID, before: { assetTag: before }, after: { assetTag: next } });
+  return true;
+}
+
+// ───────────────────────────── Phase 7E: internal events (session + time zone) ─────────────────────────────
+
+/** The current academic session and the school time zone, for the events service (which authorized its own operation). */
+export async function readEventContextTx(tx: Tx | typeof prisma): Promise<{ currentSessionId: string | null; timezone: string }> {
+  const row = await tx.schoolSetting.findUnique({ where: { id: SETTINGS_ID }, select: { currentAcademicSessionId: true, timezone: true } });
+  return { currentSessionId: row?.currentAcademicSessionId ?? null, timezone: row?.timezone ?? "Asia/Kolkata" };
 }

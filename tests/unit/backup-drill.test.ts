@@ -269,8 +269,8 @@ describe("runDrill ordering and refusals", () => {
     expect(writesIn(r.target.queries)).toEqual([]);
   });
   it("refuses a source table the drill does not cover — nothing written", async () => {
-    // "library_book": a future table (Phase 7B) that the drill does not cover yet.
-    const r = drillDeps({ source: fakeDb({ identity: { branch: DEV.branch, endpoint: DEV.ep }, readOnly: "on", extraTable: "library_book" }) });
+    // "zz_uncovered_table": a table the drill does not know (a future table added without updating scripts/db-tables.ts).
+    const r = drillDeps({ source: fakeDb({ identity: { branch: DEV.branch, endpoint: DEV.ep }, readOnly: "on", extraTable: "zz_uncovered_table" }) });
     await expect(runDrill([], r.deps)).rejects.toThrow(/not covered/);
     expect(writesIn(r.target.queries)).toEqual([]);
   });

@@ -211,3 +211,74 @@ export async function lockStudentsShared(tx: Tx, studentIds: readonly string[]):
   const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM student WHERE id IN (${Prisma.join(ids)}) AND deleted_at IS NULL ORDER BY id FOR SHARE`;
   return new Set(rows.map((r) => r.id));
 }
+
+/**
+ * Phase 7C (certificates, O24): what a certificate prints about a student — names, permanent IDs, DOB, gender, admission
+ * date, status, the father's / mother's / primary guardian's NAMES only (no contact, address, Aadhaar or medical data),
+ * and the class / section of the given enrollment. No authorization: the certificates service authorized
+ * (certificate.prepare / certificate.issue). Null for a missing or soft-deleted student or enrollment.
+ */
+export async function certificateSubjectTx(db: Db, studentId: string, academicSessionId: string) {
+  const r = await db.studentEnrollment.findFirst({
+    where: { studentId, academicSessionId, student: { deletedAt: null } },
+    select: {
+      status: true,
+      enrolledOn: true,
+      leftOn: true,
+      academicSession: { select: { name: true } },
+      section: { select: { code: true, class: { select: { name: true } } } },
+      student: {
+        select: {
+          studentCode: true,
+          admissionNo: true,
+          fullName: true,
+          dob: true,
+          gender: true,
+          status: true,
+          admissionDate: true,
+          guardians: { where: { guardian: { deletedAt: null } }, select: { relation: true, isPrimary: true, guardian: { select: { name: true } } }, take: 10 },
+        },
+      },
+    },
+  });
+  if (!r) return null;
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const g = r.student.guardians;
+  const nameOf = (rel: "FATHER" | "MOTHER") => g.find((x) => x.relation === rel)?.guardian.name ?? null;
+  const primary = g.find((x) => x.isPrimary) ?? null;
+  return {
+    studentCode: r.student.studentCode,
+    admissionNo: r.student.admissionNo,
+    fullName: r.student.fullName,
+    dob: iso(r.student.dob),
+    gender: r.student.gender as "MALE" | "FEMALE" | "OTHER",
+    studentStatus: r.student.status as "ACTIVE" | "TRANSFERRED" | "GRADUATED" | "WITHDRAWN",
+    admissionDate: iso(r.student.admissionDate),
+    fatherName: nameOf("FATHER"),
+    motherName: nameOf("MOTHER"),
+    guardianName: primary && primary.relation !== "FATHER" && primary.relation !== "MOTHER" ? primary.guardian.name : null,
+    sessionName: r.academicSession.name,
+    className: r.section.class.name,
+    sectionCode: r.section.code,
+    enrollmentStatus: r.status as "ACTIVE" | "PROMOTED" | "DETAINED" | "LEFT",
+    enrolledOn: iso(r.enrolledOn),
+    leftOn: r.leftOn ? iso(r.leftOn) : null,
+  };
+}
+export type CertificateSubject = NonNullable<Awaited<ReturnType<typeof certificateSubjectTx>>>;
+
+/**
+ * Phase 7F-M3 (transport allocation import): the enrollments of one session for the given student IDs (`studentCode`,
+ * any status), keyed by student code. Same fields and exclusions as above; ≤ 1,000 codes per query.
+ */
+export async function sessionEnrollmentsByCodes(db: Db, academicSessionId: string, studentCodes: readonly string[]): Promise<Map<string, EnrollmentSummary>> {
+  const out = new Map<string, EnrollmentSummary>();
+  for (let i = 0; i < studentCodes.length; i += 1000) {
+    const rows = await db.studentEnrollment.findMany({
+      where: { academicSessionId, student: { deletedAt: null, studentCode: { in: studentCodes.slice(i, i + 1000) } } },
+      select: SELECT,
+    });
+    for (const r of rows) out.set(r.student.studentCode, shape(r));
+  }
+  return out;
+}

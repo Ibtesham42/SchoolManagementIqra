@@ -7,6 +7,38 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Security
 - Spreadsheet imports: updated the zip library used when reading Excel files (`unzipper` 0.12.5) to close a published file-write weakness (KI-119; the app never used the affected part). Excel template download and upload are now checked end to end by a browser test.
 
+### Added (Phase 7F — imports, export audit, reports hub; in progress on a feature branch; not released)
+- Fee reconciliation now also checks library fines against fees: every library charge belongs to a fine marked "added to fees", every such fine has its charge (or is waiting to be posted again after an invoice cancel), and invoice lines match the charge.
+- Student import for go-live (`/erp/students/import`): template, check, import in one transaction; legacy admission numbers kept; student IDs generated.
+- Staff import (`/erp/hr/employees/import`): legacy employee codes kept or generated; JOINED event per person.
+- Certificate register CSV download; Reports page listing every report the user can open.
+- Super Admin import window for the student import: 30 minutes, mandatory reason, opener ≠ importer, audited (new table `student_import_window`; migration awaiting approval).
+- Inventory imports (`/erp/inventory/import`): opening stock and asset register. Transport allocation import (`/erp/transport/import`) in batches of 25, safe to re-run.
+### Security (Phase 7F)
+- All CSV exports now refuse portal accounts and require `export.run` at ALL (`authorizeExport`); payroll exports require their payroll permission at ALL.
+- A manual stock receipt can no longer use the reserved reference "Opening stock (import)".
+- The library catalogue import refuses legacy accession numbers with a serial above 999,999 (a typo can no longer block new accession numbers).
+
+### Added (Phase 7E — school documents & internal events, in progress on a feature branch; not released)
+- School documents register: affiliation, NOCs, safety certificates, insurance and policies as private files with versions, archive, a confidential flag and expiry reminders.
+- Internal staff events with duty rosters; staff are told about their duties in the ERP inbox and see them on the dashboard.
+
+### Added (Phase 7D — inventory & assets, in progress on a feature branch; not released)
+- Consumable stock per location with an append-only movement ledger (receive, issue, transfer, count, write-off, reversal); stock can never go negative.
+- Asset register with automatic or legacy tags, movement / custodian history, maintenance with next-due reminders, and disposal approval by a second person.
+- Daily low-stock and maintenance-due summaries for the store keeper.
+
+### Added (Phase 7C — certificates, in progress on a feature branch; not released)
+- Bonafide, character and transfer certificates: prepare → issue with a gap-free number per type, stored private PDF, cancel (number kept), duplicate (same number, stamped), download. TC needs a leaving status, a different issuer than preparer, and shows a clearance panel (fees, library, transport) with acknowledgement; optional blocking switch (off by default).
+- Certificate numbering page (formats with no default; locked after first issue; continue from the paper register).
+- Migration `20261215000000_phase7c_certificates` (awaiting owner approval; not applied).
+
+### Added (Phase 7B — library, in progress on a feature branch; not released)
+- **Library** (menu item for staff with a library permission): catalogue of books and copies with accession numbers (new numbers generated, old register numbers kept), categories, legacy catalogue import, copy labels.
+- **Library desk:** return a book by its accession number (fine, damaged or lost); find a student or staff member; issue up to 10 books at once, renew, see what each borrower has and what is overdue; block or unblock a borrower. **Rules** page for how many books each group may take, for how long, renewals and the late fine.
+- **Library fines:** late fines, and lost or damaged books charged at the copy's price or an entered amount. Student fines are added to the next fee invoice (paid at the fee counter); staff fines are marked settled with a note; waivers before invoicing. If an invoice with a library fine is cancelled, the fine moves to the next open installment or waits in the register to be added again.
+- **Library reports:** overdue books, issue register, fines register, accession register and a stock verification sheet, on screen and as CSV; a daily in-app alert to library staff when books are overdue.
+
 ### Added (Phase 7A — transport, in progress on a feature branch; not released)
 - **Transport** (new menu item for staff who hold a transport permission): a list of the school's vehicles with their registration, seats and ownership; each vehicle's documents (RC, insurance, fitness, permit, pollution certificate, road tax, others) with their validity, where a new upload replaces the current one and keeps the old one in a history; drivers, conductors and attendants (a staff member or a person from an agency) with the driving licence and its expiry; an overview listing documents and licences that are expired or expire soon, and required documents that are missing (warnings only); and settings for which documents are required and how many days ahead to warn. Licence numbers are shown in full, and licence scans can be opened, only by transport managers.
 - **Transport routes and fees** (7A-M4): fare zones per session (full and one-way amounts); routes with a vehicle, driver and attendant, and their stops in order with pick-up and drop times; assigning a student to a route and stop (pick-up, drop or both), changing or ending it, with a seat check per direction; the transport fee is added to the student's installments that are not invoiced yet (issued invoices and receipts never change), and re-priced when a fare changes (with a preview first); a printable route list of students per stop (guardian phone only for permitted staff, flagged when a route is too long to print in full); a Transport section on the student profile; a list of leavers who still hold a seat. Cancelling an invoice rebuilds its transport fee from the current route and fare.

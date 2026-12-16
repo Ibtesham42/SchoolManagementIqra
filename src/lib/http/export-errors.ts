@@ -61,6 +61,60 @@ export const MARKS_TEMPLATE_MESSAGES: Record<ExportCode, string> = {
   rate_limited: "Too many downloads in a short time. Please wait a few minutes.",
 };
 
+/** Phase 7B-M2: the library catalogue import template. */
+export const LIBRARY_TEMPLATE_MESSAGES: Record<ExportCode, string> = {
+  ...EXPORT_MESSAGES,
+  forbidden: "You can't import into the library catalogue, or the request didn't come from this site.",
+  invalid: "The template request wasn't valid. Reload the page and try again.",
+  rate_limited: "Too many downloads in a short time. Please wait a few minutes.",
+};
+
+/** Phase 7F-M1: the student import template. */
+export const STUDENT_TEMPLATE_MESSAGES: Record<ExportCode, string> = {
+  ...EXPORT_MESSAGES,
+  forbidden: "You can't import students, or the request didn't come from this site.",
+  invalid: "The template request wasn't valid. Reload the page and try again.",
+  rate_limited: "Too many downloads in a short time. Please wait a few minutes.",
+};
+
+/** Phase 7F-M2: the staff import template. */
+export const STAFF_TEMPLATE_MESSAGES: Record<ExportCode, string> = {
+  ...EXPORT_MESSAGES,
+  forbidden: "You can't import staff, or the request didn't come from this site.",
+  invalid: "The template request wasn't valid. Reload the page and try again.",
+  rate_limited: "Too many downloads in a short time. Please wait a few minutes.",
+};
+
+/** Phase 7F-M3: the transport allocation import template. */
+export const TRANSPORT_TEMPLATE_MESSAGES: Record<ExportCode, string> = {
+  ...EXPORT_MESSAGES,
+  forbidden: "You can't import transport allocations, or the request didn't come from this site.",
+  invalid: "The template request wasn't valid. Reload the page and try again.",
+  rate_limited: "Too many downloads in a short time. Please wait a few minutes.",
+};
+
+/** Phase 7F-M3: the inventory import templates. */
+export const INVENTORY_TEMPLATE_MESSAGES: Record<ExportCode, string> = {
+  ...EXPORT_MESSAGES,
+  forbidden: "You can't import inventory, or the request didn't come from this site.",
+  invalid: "The template request wasn't valid. Reload the page and try again.",
+  rate_limited: "Too many downloads in a short time. Please wait a few minutes.",
+};
+
+/** Phase 7B-M5: library report exports. */
+export const LIBRARY_REPORT_EXPORT_MESSAGES: Record<ExportCode, string> = {
+  ...EXPORT_MESSAGES,
+  too_many: "This report has more than 5,000 rows. Narrow the dates and try again.",
+  forbidden: "You don't have permission to export this library report, or the request didn't come from this site.",
+};
+
+/** Phase 7F-M4: the certificate register CSV. */
+export const CERTIFICATE_EXPORT_MESSAGES: Record<ExportCode, string> = {
+  ...EXPORT_MESSAGES,
+  too_many: "The register has more than 5,000 rows for these filters. Narrow them and try again.",
+  forbidden: "You don't have permission to export the certificate register, or the request didn't come from this site.",
+};
+
 /** Phase 5C-M1: fee report exports — same fixed codes, fee wording. */
 export const FEE_REPORT_EXPORT_MESSAGES: Record<ExportCode, string> = {
   ...EXPORT_MESSAGES,

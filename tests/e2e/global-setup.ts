@@ -6,6 +6,7 @@ import { hashPassword } from "../../src/lib/auth/password";
 import { assertRunIdentity, E2E_TARGET, E2E_TEST_TARGET, IDENTITY_SQL, resolveRunTarget } from "../../src/lib/db-target-guard";
 import { E2E_USERS_WHERE, e2eRateLimitMarkers, FIXTURE_ID_RE, ONLY_E2E_BUCKETS_SQL } from "./e2e-clients";
 import { createHrFixture, removeHrFixtures } from "./hr-fixture";
+import { createPhase7Fixture, removePhase7Fixtures, restorePhase7Settings, type Phase7Fixture } from "./phase7-fixture";
 import { createPortalFixture, enrollFixtureChild, removePortalFixtures, type PortalFixture } from "./portal-fixture";
 
 /**
@@ -65,14 +66,18 @@ export default async function globalSetup() {
   }
   const client = await connectVerified(env);
   rmSync("ui-audit/findings", { recursive: true, force: true }); // ui-audit.spec: this run's findings only
-  for (const f of ["ui-audit-admin.json", "ui-audit-parent.json", "transport-admin.json", "marks-admin.json"]) rmSync(`playwright/.cache/${f}`, { force: true }); // stale sessions
+  for (const f of ["ui-audit-admin.json", "ui-audit-parent.json", "transport-admin.json", "marks-admin.json", "phase7-admin.json", "phase7-checker.json"]) rmSync(`playwright/.cache/${f}`, { force: true }); // stale sessions
   const creds: Record<string, { admin: string; readyAdmin: string; teacher: string; password: string; newPassword: string; portal?: PortalFixture }> = {};
+  let phase7: Phase7Fixture | null = null;
   const password = `E2e-${randomBytes(9).toString("base64url")}`;
   const hash = await hashPassword(password); // outside the transaction (Argon2 is slow)
   try {
     await client.query("BEGIN");
     // ADR-025: Super Admin membership changes take the guard lock as the first statement.
     await client.query(`SELECT pg_advisory_xact_lock(hashtext('school_erp.super_admin_guard'))`);
+    // Phase 7 closure: settings an interrupted phase7.spec left switched, and its UI-written rows (before the users: RESTRICT FKs).
+    if (await restorePhase7Settings(client)) console.log("[e2e] restored school settings left switched by an interrupted phase7.spec run");
+    await removePhase7Fixtures(client);
     await client.query(`DELETE FROM "user" WHERE ${E2E_USERS_WHERE}`, [FIXTURE_ID_RE]); // leftovers of an interrupted run only
     await removePortalFixtures(client); // Phase 6A-M4: e2e families left by an interrupted run
     await removeHrFixtures(client); // KI-031 audit: HR / payroll rows left by an interrupted run
@@ -120,6 +125,8 @@ export default async function globalSetup() {
       await client.query(`DELETE FROM account_activation WHERE user_id = $1`, [rows[0].id]);
       await enrollFixtureChild(client, family.ownStudentId); // portal notice page: the child must be in a notice audience
       await createHrFixture(client); // KI-031 audit: the HR / payroll detail pages need one employee, salary and run
+      // Phase 7 closure journeys (phase7.spec): checker account, library / inventory / TC rows in the same family session.
+      phase7 = await createPhase7Fixture(client, { familyStudentId: family.ownStudentId, superAdminRoleId: roleId("SUPER_ADMIN"), passwordHash: hash, actorLabel: E2E_ACTOR_LABEL });
       creds["ui-audit"] = { admin: auditAdmin, readyAdmin: auditAdmin, teacher: auditAdmin, password, newPassword: password, portal: family };
     }
     // Clears lockouts left by earlier e2e runs — only buckets of the e2e client IPs and e2e usernames, never others.
@@ -132,5 +139,5 @@ export default async function globalSetup() {
     await client.end();
   }
   mkdirSync("playwright/.cache", { recursive: true });
-  writeFileSync("playwright/.cache/e2e-credentials.json", JSON.stringify(creds), { encoding: "utf8" });
+  writeFileSync("playwright/.cache/e2e-credentials.json", JSON.stringify({ ...creds, phase7 }), { encoding: "utf8" });
 }

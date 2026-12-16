@@ -191,3 +191,87 @@ export const transportSettingsFormSchema = z
   })
   .strict();
 export type TransportSettingsFormInput = z.infer<typeof transportSettingsFormSchema>;
+
+/**
+ * Phase 7B-M1 (O11, O15): `features.library`. Read through `readLibrarySettings`; a missing or invalid block means the
+ * defaults below.
+ * - loanRules: NO default — null for a borrower kind means "not set", and the desk refuses to issue to that kind until
+ *   the school enters max open loans, loan days and renewals (O15). On-leave staff can't borrow (owner, 2026-12-09).
+ * - fines: none by default — perDay "0.00" = no overdue fines (O11); graceDays 0; cap null = no cap; staffFines false =
+ *   staff are never fined. Lost / damaged copies are charged the entered amount or the copy's price (O13), not here.
+ * Money as decimal strings (decimal.js in code, never floats).
+ */
+const LIB_MONEY = z.string().regex(/^\d{1,6}(\.\d{1,2})?$/, "Use an amount like 2 or 2.50.");
+export const libraryLoanRuleSchema = z
+  .object({
+    maxOpen: z.number().int().min(1).max(20),
+    loanDays: z.number().int().min(1).max(365),
+    renewals: z.number().int().min(0).max(10),
+  })
+  .strict();
+export const librarySettingsSchema = z
+  .object({
+    loanRules: z
+      .object({ STUDENT: libraryLoanRuleSchema.nullable().default(null), EMPLOYEE: libraryLoanRuleSchema.nullable().default(null) })
+      .strict()
+      .default({ STUDENT: null, EMPLOYEE: null }),
+    fines: z
+      .object({
+        perDay: LIB_MONEY.default("0.00"),
+        graceDays: z.number().int().min(0).max(60).default(0),
+        cap: LIB_MONEY.nullable().default(null),
+        staffFines: z.boolean().default(false),
+      })
+      .strict()
+      .default({ perDay: "0.00", graceDays: 0, cap: null, staffFines: false }),
+  })
+  .strict();
+export type LibrarySettings = z.infer<typeof librarySettingsSchema>;
+
+export function readLibrarySettings(features: unknown): LibrarySettings {
+  const block = features && typeof features === "object" ? (features as Record<string, unknown>).library : undefined;
+  const parsed = librarySettingsSchema.safeParse(block ?? {});
+  return parsed.success ? parsed.data : librarySettingsSchema.parse({});
+}
+
+/**
+ * Phase 7B-M3: the library rules form (text fields from FormData). Each borrower kind's loan rule is either fully
+ * filled (all three numbers) or fully empty (= not set: the desk won't issue to that kind, O15).
+ */
+const optInt = (min: number, max: number, label: string) =>
+  z
+    .string()
+    .trim()
+    .refine((v) => v === "" || (/^\d{1,3}$/.test(v) && Number(v) >= min && Number(v) <= max), `${label}: a whole number from ${min} to ${max}.`)
+    .transform((v) => (v === "" ? null : Number(v)));
+const ruleFields = (kind: "student" | "staff") => ({
+  [`${kind}MaxOpen`]: optInt(1, 20, "Books at a time"),
+  [`${kind}LoanDays`]: optInt(1, 365, "Loan days"),
+  [`${kind}Renewals`]: optInt(0, 10, "Renewals"),
+});
+export const librarySettingsFormSchema = z
+  .object({
+    ...ruleFields("student"),
+    ...ruleFields("staff"),
+    finePerDay: z.string().trim().transform((v) => (v === "" ? "0.00" : v)).pipe(LIB_MONEY),
+    graceDays: optInt(0, 60, "Grace days").transform((v) => v ?? 0),
+    fineCap: z.string().trim().transform((v) => (v === "" ? null : v)).pipe(LIB_MONEY.nullable()),
+    staffFines: z.enum(["on", ""]).transform((v) => v === "on"),
+  })
+  .strict()
+  .transform((v, ctx) => {
+    const rule = (kind: "student" | "staff", path: string) => {
+      const r = v as unknown as Record<string, number | null>;
+      const vals = [r[`${kind}MaxOpen`], r[`${kind}LoanDays`], r[`${kind}Renewals`]];
+      if (vals.every((x) => x === null)) return null;
+      if (vals.some((x) => x === null)) {
+        ctx.addIssue({ code: "custom", path: [path], message: "Fill in all three numbers, or leave all three empty." });
+        return null;
+      }
+      return { maxOpen: vals[0]!, loanDays: vals[1]!, renewals: vals[2]! };
+    };
+    return librarySettingsSchema.parse({
+      loanRules: { STUDENT: rule("student", "studentMaxOpen"), EMPLOYEE: rule("staff", "staffMaxOpen") },
+      fines: { perDay: v.finePerDay, graceDays: v.graceDays, cap: v.fineCap, staffFines: v.staffFines },
+    });
+  });

@@ -102,6 +102,29 @@ export const APP_TABLES_IN_FK_ORDER = [
   "transport_route", // → academic_session, transport_vehicle, transport_crew
   "transport_stop", // → transport_route, transport_fare_slab
   "student_transport", // → student_enrollment, transport_route, transport_stop, user
+  "library_category", // Phase 7B: no FKs
+  "library_book", // → library_category
+  "library_copy", // → library_book
+  "library_loan", // → library_copy, student, employee, academic_session, user
+  "library_fine", // → library_loan, student_fee_charge, user
+  "library_borrower_block", // → student, employee, user
+  "certificate", // Phase 7C: → student_enrollment, generated_document, certificate (self), user
+  "inventory_category", // Phase 7D: no FKs
+  "inventory_location", // no FKs
+  "inventory_vendor", // no FKs
+  "inventory_item", // → inventory_category
+  "inventory_stock", // → inventory_item, inventory_location
+  "inventory_movement", // → inventory_item, inventory_location, inventory_vendor, employee, inventory_movement (self), user
+  "asset", // → inventory_category, inventory_vendor, inventory_location, employee
+  "asset_event", // → asset, inventory_location, employee, user
+  "asset_maintenance", // → asset, inventory_vendor, user
+  "asset_disposal", // → asset, user
+  // Phase 7E (migration 20261215000200)
+  "school_document", // → stored_file, school_document
+  "school_event", // → academic_session, employee
+  "event_duty", // → school_event, employee
+  // Phase 7F (migration 20261215000300)
+  "student_import_window", // → user
   "audit_log",
   "notification",
   "staff_alert_marker", // no FKs (alert keys only; KI-115)

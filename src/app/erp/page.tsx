@@ -3,10 +3,12 @@ import { KeyRound, ShieldCheck, Users } from "lucide-react";
 import { requireAuth } from "@/lib/auth/context";
 import { hasPermission } from "@/lib/rbac/authorize";
 import { ROLES } from "@/lib/rbac/catalog";
+import { myDuties } from "@/modules/events/events.service";
 import { getUsageToday } from "@/modules/system/usage.service";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/erp/page-header";
+import { MyDuties } from "./events/my-duties";
 
 const LEVEL = {
   ok: { label: "OK", variant: "outline" },
@@ -18,6 +20,8 @@ export default async function DashboardPage() {
   const ctx = await requireAuth();
   const roleNames = ctx.roleKeys.map((k) => ROLES.find((r) => r.key === k)?.name ?? k);
   const usage = hasPermission(ctx, "usage.read") ? await getUsageToday(ctx) : null;
+  // Phase 7E-M3: own upcoming duties (staff accounts linked to an employee; empty otherwise).
+  const duties = await myDuties(ctx);
   const quick = [
     { href: "/erp/users", label: "Manage users", icon: Users, show: hasPermission(ctx, "user.read") },
     { href: "/erp/roles", label: "Roles & permissions", icon: ShieldCheck, show: hasPermission(ctx, "role.manage") },
@@ -27,6 +31,8 @@ export default async function DashboardPage() {
   return (
     <div className="mx-auto grid max-w-5xl gap-6">
       <PageHeader title={`Welcome, ${ctx.displayName}`} description={`Signed in as ${roleNames.join(", ") || "no role assigned"}`} />
+
+      <MyDuties duties={duties} />
 
       <section aria-labelledby="quick-heading">
         <h2 id="quick-heading" className="sr-only">

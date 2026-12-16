@@ -7,6 +7,14 @@ description: Use when building or changing bulk import (XLSX/CSV upload, column 
 
 > Delivered incrementally: student import in Phase 2, staff in 3, marks in 4, fees in 5, remaining reports in 7 (DEVELOPMENT_ROADMAP.md).
 
+## As built (ADR-056, Phase 7F) — this supersedes the pipeline below
+- Imports run **in memory**: `lib/import/tabular` (≤ 512 KB, ≤ 500 rows, zip-bomb caps) → module planner using `lib/import/flow` (header match, blank rows, in-file duplicates, capped problem list, `tableDigest`) → **check** (no writes) → **import** the same file (digest compared) re-planned inside ONE transaction under the module's own locks, all rows or none, idempotent by natural key.
+- Gate = the module's domain permission at ALL, never portal (marks: sheet edit; opening balances: `fee.structure.manage`; library: `library.manage`; students: `admission.approve` + `student.create`; staff: `employee.manage` + `employee.read` + `employee.personal.read`). `import.run` is not used.
+- Legacy numbers are kept verbatim; raise the counters with `legacySequenceOf` + `ensureSequenceAtLeast`. Bulk writes use `createMany` with `lib/ids.newRowId()` ids; audit with `auditMany`, ids only.
+- No sensitive columns (Aadhaar, medical, PAN, bank, salary) in any import. Existing people/families are never linked automatically (D9).
+- Exports: `authorizeExport(ctx)` first, then the domain read at ALL; same-origin POST, `RULES.export`, ≤ 5,000 rows refused, `lib/csv`; add a row to `tests/unit/export-gate-audit.test.ts`.
+- The ImportJob / ImportRow pipeline described below is **not built**; it is kept as the design for a future large-file need.
+
 ## Import pipeline (`import.run` + the target module's create permission)
 1. **Upload**: XLSX (exceljs, streaming reader) or CSV (papaparse); max 10 MB / 20,000 rows. StoredFile PRIVATE. ImportJob = UPLOADED.
 2. **Select module** → load its `ImportDefinition`: target fields, Zod row schema, natural key for duplicates, resolver functions (e.g. class name → classId).

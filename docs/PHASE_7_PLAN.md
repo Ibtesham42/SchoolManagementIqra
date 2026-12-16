@@ -263,8 +263,9 @@ Students, HR and fees never import a Phase 7 module.
 | Route vehicle / cap change | route row FOR UPDATE → seat count |
 | Rollover to the next session | per batch: students FOR SHARE (id order) → target session SHARE → all target routes FOR UPDATE ORDER BY id → re-plan → per student: create + charge sync (`lockFeeSetup`). *As built (7A-M5): 25 students per transaction, so the fee-setup lock is held for seconds, not tens of seconds* |
 | Library issue (1..n copies) | borrower advisory lock → copy rows FOR UPDATE ORDER BY id → loan inserts |
-| Library return / lost / damaged | copy row FOR UPDATE → loan row FOR UPDATE → fine row insert → (student fine and O12) `lockFeeSetup` → LIBRARY charge |
-| Fine waive | fine row FOR UPDATE → (if charged and not invoiced) `lockFeeSetup` → soft-delete charge; if invoiced → refused (KI) |
+| Library return / lost / damaged | copy row FOR UPDATE → loan row FOR UPDATE → fine row **insert** → (student fine and O12) `lockFeeSetup` → LIBRARY charge insert → fine CHARGED. A fine inserted in the same transaction is invisible to others, so this is the only path that takes `lockFeeSetup` after the fine. Fees never takes copy / loan locks, so holding them while waiting for `lockFeeSetup` can't deadlock |
+| Any work on an **existing** fine (waive, re-post, amount correction, settle) | **`lockFeeSetup` → fine row FOR UPDATE → charge rows.** Required order (owner, 2026-12-09, migration 20261210000100 revision 4): the database charge guards lock the fine row FOR UPDATE while fees already holds `lockFeeSetup` (invoice cancel / re-creation), so the reverse order (fine → `lockFeeSetup`) can deadlock. Earlier drafts of this row said "fine row FOR UPDATE → `lockFeeSetup`" — **superseded; do not implement it** |
+| Fine waive | `lockFeeSetup` → fine row FOR UPDATE → refuse if any LIBRARY charge of the fine (live or soft-deleted) is on an invoice that is not CANCELLED (the database refuses this too) → soft-delete the live un-invoiced charge → fine WAIVED. Run at READ COMMITTED (the database refuses fine status changes at other isolation levels) |
 | Stock receive / issue / adjust | stock rows FOR UPDATE ORDER BY (item, location) → movements → quantities |
 | Stock reversal | original movement FOR UPDATE → stock rows ORDER BY (item, location) → reversal movement |
 | Asset create | sequence (tag) **last** |

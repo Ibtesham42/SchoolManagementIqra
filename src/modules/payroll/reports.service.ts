@@ -2,8 +2,8 @@ import Decimal from "decimal.js";
 import { prisma } from "@/lib/db";
 import { audit, type AuditActor } from "@/lib/audit";
 import { toCsv } from "@/lib/csv";
-import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
-import { authorize, type AuthContext } from "@/lib/rbac/authorize";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
+import { authorizeExport, authorize, type AuthContext } from "@/lib/rbac/authorize";
 
 /**
  * Phase 3C-M6 — payroll reports. `payroll.read`; CSV also `export.run`. Amounts are payroll data (readers see them
@@ -48,8 +48,9 @@ export async function getRunComponentTotals(ctx: AuthContext, runId: string) {
 
 /** The run register as CSV (one row per slip). */
 export async function exportRunRegister(ctx: AuthContext, runId: string): Promise<{ csv: string; month: string; rows: number }> {
-  authorize(ctx, "payroll.read");
-  authorize(ctx, "export.run");
+  authorizeExport(ctx);
+  // Review 7F-M4 L1: the whole register needs payroll.read at ALL (a stale narrower grant never exports it).
+  if (authorize(ctx, "payroll.read") !== "ALL") throw new ForbiddenError();
   const run = await prisma.payrollRun.findUnique({ where: { id: runId }, select: { id: true, month: true, status: true } });
   if (!run) throw new NotFoundError("Payroll run not found.");
   if (run.status === "DRAFT") throw new ValidationError("Prepare the payroll before exporting it.");

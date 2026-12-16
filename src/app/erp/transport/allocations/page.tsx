@@ -6,6 +6,8 @@ import { getStudentTransport, listLeaverAllocations, searchStudentsForTransport 
 import { transportExpiryContext } from "@/modules/transport/transport-dashboard.service";
 import { routeChoices, transportSessions } from "@/modules/transport/routes.service";
 import { canAssignTransport, canManageTransport, canReadTransport } from "@/modules/transport/transport.policy";
+import { canImportTransport } from "@/modules/transport/transport-import.service";
+import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -42,7 +44,17 @@ export default async function AllocationsPage({ searchParams }: { searchParams: 
   const histories = new Map(await Promise.all(found.filter((f) => f.liveAllocationId).map(async (f) => [f.studentId, await getStudentTransport(ctx, f.studentId)] as const)));
   return (
     <div className="mx-auto grid max-w-4xl gap-4">
-      <PageHeader title="Student transport" description="Give a student a seat on a route, change the route or stop, or end transport. Transport fees follow automatically on invoices not issued yet." />
+      <PageHeader
+        title="Student transport"
+        description="Give a student a seat on a route, change the route or stop, or end transport. Transport fees follow automatically on invoices not issued yet."
+        actions={
+          canImportTransport(ctx) ? (
+            <Button asChild variant="outline" className="min-h-11 w-full sm:w-fit">
+              <Link href="/erp/transport/import">Import allocations</Link>
+            </Button>
+          ) : undefined
+        }
+      />
       <TransportTabs current="allocations" manage={canEditTransportSettings(ctx)} rollover={canManageTransport(ctx)} />
       <SessionPicker sessions={sessions} current={session?.id ?? ""} action="/erp/transport/allocations" />
       {allocated && (

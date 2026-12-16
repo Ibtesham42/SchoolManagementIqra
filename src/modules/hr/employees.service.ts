@@ -3,7 +3,7 @@ import { audit, type AuditActor } from "@/lib/audit";
 import { isTransactionBusy, isUniqueViolation } from "@/lib/db-errors";
 import { ConflictError, ForbiddenError, NotFoundError, ServiceBusyError, ValidationError } from "@/lib/errors";
 import { todayInTimeZone } from "@/lib/format";
-import { authorize, type AuthContext } from "@/lib/rbac/authorize";
+import { authorizeExport, authorize, type AuthContext } from "@/lib/rbac/authorize";
 import { nextSequence } from "@/lib/sequence";
 import { Prisma } from "@/generated/prisma/client";
 import { readEmployeeSettings } from "@/modules/settings/settings.service";
@@ -395,7 +395,7 @@ export async function updateEmployeeContact(ctx: AuthContext, input: UpdateEmplo
  * spreadsheet-safe cells (lib/csv, S-11), audited with filter NAMES and the row count only.
  */
 export async function exportEmployeeRows(ctx: AuthContext, input: ExportEmployeesInput): Promise<{ csv: string; rows: number }> {
-  authorize(ctx, "export.run");
+  authorizeExport(ctx);
   // A school-wide export needs the directory; SELF-only readers get a clean 403, not a not-found (review M5 L1).
   if (!canBrowseEmployees(ctx)) throw new ForbiddenError("You don't have permission to export the staff directory.");
   const { tier } = employeeReadAccess(ctx);

@@ -47,6 +47,53 @@ FeePaymentClaim 0..1─0..1 FeePayment (payment_id, unique, RESTRICT) — the re
 User ─< FeePaymentClaim (submitted by / decided by, SET NULL; CHECK decider ≠ submitter)
 ```
 
+### Phase 7B library
+
+```
+LibraryCategory 1─< LibraryBook 1─< LibraryCopy (RESTRICT; copy accession_no unique)
+LibraryCopy 1─< LibraryLoan (RESTRICT; partial unique: one OPEN loan per copy, returned_on IS NULL)
+LibraryLoan >─0..1 Student | >─0..1 Employee (borrower, RESTRICT) ; >─1 AcademicSession (RESTRICT)
+LibraryLoan 1─< LibraryFine (RESTRICT; U(loan_id, kind)) — CHARGED fine → one live StudentFeeCharge
+    (source LIBRARY, student_fee_charge.source_ref = library_fine.id; no FK — partial unique on live charges; trigger library_fine_guard)
+LibraryBorrowerBlock >─0..1 Student | >─0..1 Employee (RESTRICT; partial unique: one active block per borrower)
+User ─< LibraryLoan / LibraryFine / LibraryBorrowerBlock (issued / returned / waived / blocked / lifted by, SET NULL)
+```
+
+### Phase 7C certificates
+
+```
+StudentEnrollment 1─< Certificate (composite (student_id, academic_session_id), RESTRICT)
+Certificate >─0..1 Certificate (duplicate_of_id, RESTRICT; CHECK certificate_duplicate: a DUPLICATE always points at its original)
+Certificate 0..1─0..1 GeneratedDocument (document_id unique, RESTRICT) ─ StoredFile (file_id, RESTRICT)
+Partial uniques: one ORIGINAL per (type, serial_no); one live ORIGINAL TC per student. Serials from lib/sequence (cert_<type>:all)
+User ─< Certificate (prepared / issued / cancelled by, SET NULL)
+```
+
+### Phase 7D inventory and assets
+
+```
+InventoryCategory 1─< InventoryItem (RESTRICT) ; InventoryCategory 1─< Asset (RESTRICT)
+InventoryStock = PK (item_id, location_id) >─ InventoryItem, InventoryLocation (RESTRICT) — running balance
+InventoryMovement >─ InventoryItem, InventoryLocation (RESTRICT) ; >─0..1 InventoryVendor, Employee (issued to) (RESTRICT)
+InventoryMovement 0..1─0..1 InventoryMovement (reverses_id unique, RESTRICT) — append-only ledger, corrections reverse
+Asset >─1 InventoryLocation, >─0..1 InventoryVendor, >─0..1 Employee (custodian) (RESTRICT; asset_tag unique)
+Asset 1─< AssetEvent / AssetMaintenance / AssetDisposal (RESTRICT; partial unique: one PROPOSED/APPROVED disposal per asset)
+User ─< InventoryMovement / AssetEvent / AssetMaintenance (actor), AssetDisposal (proposed / decided by) (SET NULL)
+```
+
+### Phase 7E school documents and events
+
+```
+SchoolDocument 0..1─1 StoredFile (file_id unique, RESTRICT) ; SchoolDocument 0..1─0..1 SchoolDocument (supersedes_id unique, RESTRICT)
+AcademicSession 1─< SchoolEvent (RESTRICT) >─0..1 Employee (in charge, RESTRICT) ; SchoolEvent 1─< EventDuty (CASCADE) >─1 Employee (RESTRICT)
+```
+
+### Phase 7F student import window (ADR-059)
+
+```
+User 1─< StudentImportWindow (opened_by, RESTRICT) ; User ─< StudentImportWindow (closed_by, RESTRICT) — opener ≠ importer enforced in the service
+```
+
 ## Rules
 
 1. **Student is session-independent; StudentEnrollment is per session.** Class/section/roll number always come from the enrollment for the session in question. Promotion = new enrollment in the next session (old one → PROMOTED). This keeps history intact.

@@ -1,4 +1,7 @@
 import { isAuthorizedCron, runCleanup } from "@/lib/maintenance";
+import { runInventoryDailyAlerts } from "@/modules/inventory/inventory-alerts.service";
+import { runLibraryDailyAlerts } from "@/modules/library/library-alerts.service";
+import { runSchoolDocsDailyAlerts } from "@/modules/schooldocs/schooldocs-alerts.service";
 import { runTransportDailyAlerts } from "@/modules/transport/transport-alerts.service";
 
 export const dynamic = "force-dynamic";
@@ -19,14 +22,34 @@ export async function POST(request: Request) {
   } catch {
     return Response.json({ error: { code: "INTERNAL", message: "Cleanup failed." } }, { status: 503 });
   }
-  let alerts: { transport: Awaited<ReturnType<typeof runTransportDailyAlerts>> | "failed" };
+  // Each module's step runs on its own: one failing never skips or hides the other (logged by name only).
+  const alerts: {
+    transport: Awaited<ReturnType<typeof runTransportDailyAlerts>> | "failed";
+    library: Awaited<ReturnType<typeof runLibraryDailyAlerts>> | "failed";
+    inventory: Awaited<ReturnType<typeof runInventoryDailyAlerts>> | "failed";
+    schooldocs: Awaited<ReturnType<typeof runSchoolDocsDailyAlerts>> | "failed";
+  } = { transport: "failed", library: "failed", inventory: "failed", schooldocs: "failed" };
   try {
-    alerts = { transport: await runTransportDailyAlerts() };
-    console.info("[cron:alerts]", JSON.stringify(alerts));
-    if (alerts.transport !== "failed" && alerts.transport.truncated) console.warn("[cron:alerts] transport: a 500-item window was full; the rest follow on later runs");
+    alerts.transport = await runTransportDailyAlerts();
+    if (alerts.transport.truncated) console.warn("[cron:alerts] transport: a 500-item window was full; the rest follow on later runs");
   } catch (e) {
     console.error("[cron:alerts] transport failed", e instanceof Error ? e.name : "unknown");
-    alerts = { transport: "failed" };
   }
+  try {
+    alerts.library = await runLibraryDailyAlerts();
+  } catch (e) {
+    console.error("[cron:alerts] library failed", e instanceof Error ? e.name : "unknown");
+  }
+  try {
+    alerts.inventory = await runInventoryDailyAlerts();
+  } catch (e) {
+    console.error("[cron:alerts] inventory failed", e instanceof Error ? e.name : "unknown");
+  }
+  try {
+    alerts.schooldocs = await runSchoolDocsDailyAlerts();
+  } catch (e) {
+    console.error("[cron:alerts] schooldocs failed", e instanceof Error ? e.name : "unknown");
+  }
+  console.info("[cron:alerts]", JSON.stringify(alerts));
   return Response.json({ status: "ok", deleted, alerts });
 }

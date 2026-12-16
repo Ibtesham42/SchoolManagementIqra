@@ -4,7 +4,7 @@ import { isTransactionBusy } from "@/lib/db-errors";
 import { ConflictError, ForbiddenError, NotFoundError, ServiceBusyError, ValidationError } from "@/lib/errors";
 import { todayInTimeZone } from "@/lib/format";
 import { toCsv } from "@/lib/csv";
-import { authorize, authorizeAny, hasPermission, type AuthContext } from "@/lib/rbac/authorize";
+import { authorizeExport, authorize, authorizeAny, hasPermission, type AuthContext } from "@/lib/rbac/authorize";
 import { findSessionForDateTx, readLeaveCalendarTx } from "@/modules/settings/settings.service";
 import { assertActorLinked, canReadPersonal, canViewAttendanceSummary, isOwnRecord } from "./hr.policy";
 import { classifyRange, readWeeklyOff, STAFF_HOLIDAY_SCOPES } from "./leave.rules";
@@ -521,7 +521,7 @@ export async function getPayrollAttendanceSummary(ctx: AuthContext, input: Payro
 
 /** CSV of the whole month (≤ 5,000 staff): counts only, formula-safe cells, audited (filters and row count). */
 export async function exportPayrollAttendanceSummary(ctx: AuthContext, input: PayrollSummaryExportInput): Promise<{ csv: string; rows: number }> {
-  authorize(ctx, "export.run");
+  authorizeExport(ctx);
   assertSummaryAccess(ctx);
   const { from, to } = monthBounds(input.month);
   const employees = await prisma.employee.findMany({

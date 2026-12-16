@@ -32,6 +32,10 @@ export const RULES = {
   export: { name: "export", limit: 10, windowSeconds: 10 * 60 },
   // Phase 4C-M4: marks import templates, per signed-in user — own bucket so templates don't use up personal-data exports.
   marksTemplate: { name: "marks-template", limit: 30, windowSeconds: 10 * 60 },
+  // Phase 7B-M2: the library catalogue import template, per signed-in user.
+  libraryTemplate: { name: "library-template", limit: 30, windowSeconds: 10 * 60 },
+  // Phase 7F: import templates of the other modules (no data in the file; per signed-in user).
+  importTemplate: { name: "import-template", limit: 30, windowSeconds: 10 * 60 },
   // Phase 5B-M2: fee receipt PDFs, per signed-in user (each render is CPU work and bumps the print count; cf. S-21).
   receiptPdf: { name: "receipt-pdf", limit: 60, windowSeconds: 10 * 60 },
   // Phase 5C-M2: fee reconciliation runs (each scans the fee tables), per signed-in user.

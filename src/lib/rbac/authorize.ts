@@ -82,6 +82,16 @@ export function authorize(ctx: AuthContext | null | undefined, key: PermissionKe
   return scope;
 }
 
+/**
+ * Phase 7F-M4 (export gate audit): every bulk export starts here — `export.run` at ALL, and never a portal account,
+ * whatever permissions a role editor may have given the portal roles. The domain read at ALL is the service's next check.
+ */
+export function authorizeExport(ctx: AuthContext | null | undefined): void {
+  if (!ctx) throw new UnauthenticatedError();
+  if (ctx.portal) throw new ForbiddenError();
+  if (authorize(ctx, "export.run") !== "ALL") throw new ForbiddenError();
+}
+
 /** For screens/actions that need one of several permissions. */
 export function authorizeAny(ctx: AuthContext | null | undefined, keys: PermissionKey[]): PermissionKey {
   if (!ctx) throw new UnauthenticatedError();

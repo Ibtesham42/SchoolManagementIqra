@@ -128,6 +128,52 @@ export async function runReconciliation(ctx: AuthContext): Promise<{ checks: Rec
         LEFT JOIN LATERAL (SELECT coalesce(sum(a.amount), 0) AS live FROM fee_payment_allocation a WHERE a.payment_id = p.id AND a.reversed_at IS NULL) x ON true
         WHERE p.status = 'SUCCESS' GROUP BY p.paid_on, p.method HAVING sum(p.amount) <> sum(x.live) ORDER BY 1 LIMIT ${SAMPLES}`,
     ),
+    check(
+      "library-charges",
+      "Library charges = charged fines",
+      "Each live library charge on the fees side belongs to a fine marked 'added to fees' for the same student and amount.",
+      prisma.$queryRaw<CountRow[]>`
+        SELECT count(*)::int AS n FROM student_fee_charge c
+        LEFT JOIN library_fine f ON f.id = c.source_ref LEFT JOIN library_loan l ON l.id = f.loan_id
+        WHERE c.source = 'LIBRARY' AND c.deleted_at IS NULL
+          AND (f.id IS NULL OR f.status <> 'CHARGED' OR f.amount <> c.amount OR l.student_id IS DISTINCT FROM c.student_id)`,
+      prisma.$queryRaw<SampleRow[]>`
+        SELECT coalesce(k.accession_no || ' ' || to_char(f.created_at, 'YYYY-MM-DD'), 'charge without a fine') AS s FROM student_fee_charge c
+        LEFT JOIN library_fine f ON f.id = c.source_ref LEFT JOIN library_loan l ON l.id = f.loan_id LEFT JOIN library_copy k ON k.id = l.copy_id
+        WHERE c.source = 'LIBRARY' AND c.deleted_at IS NULL
+          AND (f.id IS NULL OR f.status <> 'CHARGED' OR f.amount <> c.amount OR l.student_id IS DISTINCT FROM c.student_id)
+        ORDER BY 1 LIMIT ${SAMPLES}`,
+    ),
+    check(
+      "library-fines-charged",
+      "Charged fines are on the fees side",
+      "Each fine marked 'added to fees' has its live charge, unless a cancelled invoice left it waiting in the fines register to be posted again.",
+      prisma.$queryRaw<CountRow[]>`
+        SELECT count(*)::int AS n FROM library_fine f
+        WHERE f.status = 'CHARGED'
+          AND NOT EXISTS (SELECT 1 FROM student_fee_charge c WHERE c.source = 'LIBRARY' AND c.source_ref = f.id AND c.deleted_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM student_fee_charge c JOIN fee_invoice_item i ON i.charge_id = c.id JOIN fee_invoice v ON v.id = i.invoice_id
+                          WHERE c.source = 'LIBRARY' AND c.source_ref = f.id AND v.status = 'CANCELLED')`,
+      prisma.$queryRaw<SampleRow[]>`
+        SELECT k.accession_no || ' ' || to_char(f.created_at, 'YYYY-MM-DD') AS s FROM library_fine f
+        JOIN library_loan l ON l.id = f.loan_id JOIN library_copy k ON k.id = l.copy_id
+        WHERE f.status = 'CHARGED'
+          AND NOT EXISTS (SELECT 1 FROM student_fee_charge c WHERE c.source = 'LIBRARY' AND c.source_ref = f.id AND c.deleted_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM student_fee_charge c JOIN fee_invoice_item i ON i.charge_id = c.id JOIN fee_invoice v ON v.id = i.invoice_id
+                          WHERE c.source = 'LIBRARY' AND c.source_ref = f.id AND v.status = 'CANCELLED')
+        ORDER BY 1 LIMIT ${SAMPLES}`,
+    ),
+    check(
+      "library-invoice-lines",
+      "Invoice lines = library charges",
+      "Each invoice line billed from a library charge has exactly the charge's amount.",
+      prisma.$queryRaw<CountRow[]>`
+        SELECT count(*)::int AS n FROM fee_invoice_item i JOIN student_fee_charge c ON c.id = i.charge_id
+        WHERE c.source = 'LIBRARY' AND i.amount <> c.amount`,
+      prisma.$queryRaw<SampleRow[]>`
+        SELECT DISTINCT v.invoice_no AS s FROM fee_invoice_item i JOIN student_fee_charge c ON c.id = i.charge_id JOIN fee_invoice v ON v.id = i.invoice_id
+        WHERE c.source = 'LIBRARY' AND i.amount <> c.amount ORDER BY 1 LIMIT ${SAMPLES}`,
+    ),
     gaps("fee_payment").then((g) => ({ key: "receipt-gaps", title: "Receipt numbers without gaps", explain: "Receipt numbers run on without a missing number (cancelled receipts keep theirs).", problems: g.count, samples: g.samples.map(gapLabel) })),
     gaps("fee_invoice").then((g) => ({ key: "invoice-gaps", title: "Invoice numbers without gaps", explain: "Invoice numbers run on without a missing number (cancelled invoices keep theirs).", problems: g.count, samples: g.samples.map(gapLabel) })),
   ]);

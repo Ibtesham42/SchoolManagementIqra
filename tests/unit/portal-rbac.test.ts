@@ -143,6 +143,20 @@ const ROWS: Row[] = [
   // Phase 6C-M1: notice attachments (staff upload / download).
   { route: "notices/[id]/attachment", method: "GET", params: () => ({ id: ID }) },
   { route: "notices/[id]/attachment", method: "POST", params: () => ({ id: ID }), body: () => "file=x" },
+  // Phase 7B-M2: the library catalogue import template (library.manage ALL only).
+  { route: "library/catalogue/template", method: "POST", params: () => ({}), body: () => "format=csv" },
+  { route: "students/import/template", method: "POST", params: () => ({}), body: () => "format=csv" },
+  { route: "employees/import/template", method: "POST", params: () => ({}), body: () => "format=csv" },
+  { route: "inventory/import/template", method: "POST", params: () => ({}), body: () => "kind=opening&format=csv" },
+  { route: "transport/import/template", method: "POST", params: () => ({}), body: () => "format=csv" },
+  { route: "library/reports/[name]/export", method: "POST", params: () => ({ name: "accession" }), body: () => "from=&to=" },
+  // Phase 7C-M2: a stored certificate PDF (certificate.issue ALL only).
+  { route: "certificates/[id]/pdf", method: "GET", params: () => ({ id: ID }) },
+  // Phase 7F-M4: the certificate register CSV (export.run + certificate permission at ALL; never portal).
+  { route: "certificates/export", method: "POST", params: () => ({}), body: () => "type=" },
+  // Phase 7E-M2: school documents register (schooldoc.manage upload; schooldoc.read download, confidential → manage).
+  { route: "school-documents", method: "POST", params: () => ({}), body: () => "category=NOC" },
+  { route: "school-documents/[id]", method: "GET", params: () => ({ id: ID }) },
   // Phase 7A-M2: vehicle documents and driver licence scans (staff only; gate before the body or the database).
   { route: "transport/vehicles/[id]/documents", method: "POST", params: () => ({ id: ID }), body: () => "type=INSURANCE" },
   { route: "transport/vehicles/[id]/documents/[docId]", method: "GET", params: () => ({ id: ID, docId: ID }) },

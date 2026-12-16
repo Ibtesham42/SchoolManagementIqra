@@ -1,4 +1,5 @@
 import type { prisma, Tx } from "@/lib/db";
+import Decimal from "decimal.js";
 import { moneyString } from "@/lib/money";
 import { lateFeeFor, type LateFeeRule } from "./fee-calc";
 import { lateFeeFrozen } from "./fee-rules";
@@ -54,3 +55,13 @@ export async function openInvoicesOf(db: Db, studentId: string, asOf: string, on
   });
 }
 
+
+/**
+ * Phase 7C TC clearance (O22): the student's outstanding on issued invoices (balance + live late fee) as of `asOf`.
+ * No authorization — the certificates service shows the amount only to fee.read holders, otherwise "dues: yes / no".
+ */
+export async function studentFeeDuesTx(db: Db, studentId: string, asOf: string): Promise<{ amount: string; hasDues: boolean }> {
+  const invoices = await openInvoicesOf(db, studentId, asOf);
+  const total = invoices.reduce((a, i) => a.plus(i.balance).plus(i.lateFee), new Decimal(0));
+  return { amount: moneyString(total.toString()), hasDues: total.gt(0) };
+}

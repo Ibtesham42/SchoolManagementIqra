@@ -57,6 +57,17 @@ export const UPLOAD_RULES = {
     ownerType: "GeneratedDocument",
     description: "Generated document (PDF)",
   },
+  // Phase 7C: issued certificates (bonafide / character / transfer). Same registry owner as document.pdf, but uploaded and
+  // read with certificate.issue — the certificates service authorizes the certificate first, then reads the exact file.
+  "certificate.pdf": {
+    allowed: ["application/pdf"],
+    maxBytes: 10 * 1024 * 1024,
+    visibility: "PRIVATE",
+    uploadPermission: "certificate.issue",
+    readPermission: "certificate.issue",
+    ownerType: "GeneratedDocument",
+    description: "Issued certificate (PDF)",
+  },
   // Admission / student documents (Phase 2B S4). Owner = the StudentDocument row, so ownership never
   // moves from application to student. Uploaded only through the dedicated route (KI-048).
   "student.document": {
@@ -136,6 +147,18 @@ export const UPLOAD_RULES = {
     readPermission: "transport.read",
     ownerType: "VehicleDocument",
     description: "Vehicle document (PDF, JPEG or PNG, up to 10 MB)",
+  },
+  // Phase 7E-M2 (O27): institutional records (affiliation, NOC, safety, insurance, policies; owner = the SchoolDocument
+  // row). Uploaded only through the dedicated route; read AFTER the schooldocs service's own check (confidential rows
+  // need schooldoc.manage there).
+  "school.document": {
+    allowed: ["application/pdf", "image/jpeg", "image/png"],
+    maxBytes: DOCUMENT_MAX_BYTES,
+    visibility: "PRIVATE",
+    uploadPermission: "schooldoc.manage",
+    readPermission: "schooldoc.read",
+    ownerType: "SchoolDocument",
+    description: "School document (PDF, JPEG or PNG, up to 10 MB)",
   },
   // Phase 7A-M2 (O8): a driver's licence scan (owner = the TransportCrew row). Personal data: only transport.manage
   // reads it (the licence number itself is masked for everyone else).

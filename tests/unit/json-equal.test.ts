@@ -46,5 +46,5 @@ describe("jsonEqual", () => {
     };
     for (const d of ["src/modules", "src/lib", "src/app"]) walk(d);
     expect(offenders).toEqual([]);
-  });
+  }, 30_000); // reads every source file: ~2 s alone, past the 5 s default when the whole suite runs in parallel
 });

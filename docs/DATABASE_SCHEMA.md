@@ -272,3 +272,27 @@ Parent payment claims — UPI / bank-transfer intimation (P19, ADR-048). Expand-
 
 - `NoticeAudience` gains **PARENTS** (parent accounts only; student accounts never see it — owner decision 2026-11-24). CHECK `notice_staff_school_wide` rewritten as `audience NOT IN ('STAFF','ALL') OR scope = 'SCHOOL'` (same meaning for the old values; the new value isn't named in the transaction that adds it).
 - No table change for student accounts: `user.student_id` (6A) links them; `features.portal.studentAccounts` / `studentMinClassLevel` are now editable in Settings.
+
+## Phase 7C additions (migration `20261215000000_phase7c_certificates` — **awaiting owner SQL approval; not applied**)
+
+- Enums `CertificateType` (BONAFIDE, CHARACTER, TRANSFER), `CertificateCopyKind` (ORIGINAL, DUPLICATE), `CertificateStatus` (DRAFT, ISSUING, ISSUED, CANCELLED).
+- `certificate`: type, copy_kind, duplicate_of_id (self, RESTRICT), (student_id, academic_session_id) → student_enrollment (RESTRICT), serial_no varchar(40), status, fields jsonb (entered, whitelisted per type), snapshot jsonb (frozen at issue; no contact / Aadhaar / medical data), document_id unique → generated_document (RESTRICT), prepared_by / issued_by / cancelled_by → user (SET NULL), prepared_at, issued_at, cancelled_at, cancel_reason varchar(300), clearance_ack, print_count, version, deleted_at, created_at, updated_at.
+- Partial uniques: `certificate_original_serial_key` (type, serial_no) WHERE copy_kind = 'ORIGINAL' AND serial_no IS NOT NULL; `certificate_live_tc_key` (student_id) WHERE type = 'TRANSFER' AND copy_kind = 'ORIGINAL' AND status <> 'CANCELLED' AND deleted_at IS NULL.
+- CHECKs: serial ⇔ not DRAFT; ISSUED ⇒ snapshot + document + issued_at; CANCELLED ⇔ reason (+ cancelled_at); DUPLICATE ⇔ duplicate_of_id (≠ id); `certificate_tc_maker_checker` (original TC: issued_by ≠ prepared_by); clearance_ack only on TC and required on an issued original TC; jsonb objects; counts ≥ 0.
+- Indexes: (type, issued_at), (student_id). Sequence keys `cert_bonafide` / `cert_character` / `cert_transfer` (+ year / session when the format uses them). Settings: `idFormats.certBonafide|certCharacter|certTransfer` (no default), `features.certificates.tcRequiresClearance` (default false).
+
+## Phase 7D additions (migration `20261215000100_phase7d_inventory` — **awaiting owner SQL approval; not applied**; after 7C)
+Full SQL, hashes, rollback and data impact: `docs/MIGRATION_REVIEW_7C_7D.md`. Expand-only (no existing row touched), no triggers.
+- **Masters:** `inventory_category` (kind CONSUMABLE/ASSET, unique `name_key`), `inventory_location` (STORE/ROOM/LAB/OFFICE/OTHER), `inventory_vendor` (phone, GSTIN). Never deleted; `is_active` toggles.
+- **Consumables:** `inventory_item` (soft delete; whole-unit `reorder_level`); `inventory_stock` (PK item+location, `quantity ≥ 0` CHECK, version); `inventory_movement` — append-only ledger with `kind` (RECEIPT, ISSUE, TRANSFER_OUT/IN, ADJUSTMENT, WRITE_OFF, REVERSAL), signed `quantity` CHECKed by kind, `balance_after`, `unit_cost` Decimal(12,2) and vendor on RECEIPT only, issued-to on ISSUE only, reason required for ADJUSTMENT/WRITE_OFF/REVERSAL, `reverses_id` unique (one reversal per movement) ⇔ REVERSAL, `transfer_group_id` ⇔ TRANSFER legs.
+- **Assets:** `asset` (unique `asset_tag` from `lib/sequence` key `asset_tag` or a legacy tag; status IN_STORE/IN_USE/UNDER_REPAIR/LOST/DISPOSED; location, custodian employee; soft delete); `asset_event` (append-only history); `asset_maintenance` (REPAIR/SERVICE/AMC/INSPECTION, cost, `next_due_on` partial index for the daily alert); `asset_disposal` (PROPOSED/APPROVED/REJECTED; partial unique `asset_disposal_live_key` = one PROPOSED per asset; CHECK `asset_disposal_maker_checker` decider ≠ proposer).
+- **Settings:** `school_setting.id_formats.assetTag` (JSON key, no column).
+
+## Phase 7F additions (migration `20261215000300_phase7f_student_import_window` — **awaiting owner SQL approval; not applied**; after 7E)
+
+- **`student_import_window`** (`StudentImportWindow`, owner decision 2026-12-15, ADR-059): the time-limited Super Admin exception for the go-live student import. Columns `opened_by_id` → user (RESTRICT), `reason` (CHECK trimmed, 10–500), `opened_at`, `expires_at` (CHECK `> opened_at` and `≤ opened_at + 30 min`), `closed_at` (CHECK `≥ opened_at`), `closed_by_id` → user (RESTRICT; CHECK only when closed). Indexes on `opened_at`, `closed_at`. Open = `closed_at IS NULL AND expires_at > clock_timestamp()` and the opener is still an active Super Admin; one open at a time (service: advisory lock + supersede). Never deleted. No other table changes; 7F imports otherwise write existing tables only.
+
+## Phase 7E additions (migration `20261215000200_phase7e_records_events` — **awaiting owner SQL approval; not applied**; after 7D)
+- `school_document` (soft delete): category enum (OTHER ⇔ label), title, reference, authority, issued / valid-from / expires dates (CHECK expiry ≥ start), `confidential`, private `file_id` (unique → stored_file, purpose `school.document`), `supersedes_id` (unique self-FK, never itself), status CURRENT / SUPERSEDED / ARCHIVED; partial index `school_document_expiry_idx` for the daily expiry alert.
+- `school_event` (staff-only; `academic_event` untouched): session, title, kind, starts/ends (CHECK order), optional HH:MM times (CHECK), venue, details, in-charge employee, status SCHEDULED / CANCELLED (⇔ reason).
+- `event_duty`: PK (event, employee), duty text, `notified_at`; cascades with its event, restricts employee deletion.

@@ -35,12 +35,13 @@ describe("who runs reconciliation", () => {
 
 describe("design guards", () => {
   const svc = readFileSync(new URL("../../src/modules/fees/reconciliation.service.ts", import.meta.url), "utf8");
-  it("every sample query is bounded and returns receipt / invoice numbers only", () => {
+  it("every sample query is bounded and returns receipt / invoice numbers (or book accession numbers) only", () => {
     const samples = svc.match(/AS s FROM[\s\S]*?`/g) ?? [];
-    expect(samples.length).toBe(5);
+    expect(samples.length).toBe(8); // 5 fee checks + 3 library-fines checks (Phase 7)
     for (const q of samples) expect(q).toContain("LIMIT ${SAMPLES}");
     expect(svc).not.toMatch(/full_name|display_name|transaction_ref|cancel_reason|phone/);
-    expect(svc.match(/LIMIT \$\{SAMPLES\}/g)?.length).toBe(7);
+    expect(svc.match(/LIMIT \$\{SAMPLES\}/g)?.length).toBe(10);
+    expect(svc).not.toMatch(/library_fine[^`]*\b(note|waive_reason|settled_note)\b/);
   });
   it("the action is rate limited before the service runs", () => {
     expect(RULES.feeReconciliation.limit).toBeGreaterThan(0);

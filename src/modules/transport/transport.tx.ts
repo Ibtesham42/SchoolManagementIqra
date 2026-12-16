@@ -58,3 +58,8 @@ export async function maxSeatsTakenTx(tx: Tx, routeIds: readonly string[]): Prom
   const m = await seatsTakenTx(tx, routeIds);
   return Math.max(0, ...[...m.values()].map((t) => Math.max(t.PICKUP, t.DROP)));
 }
+
+/** Phase 7C TC clearance (O22): does the student hold a LIVE transport allocation (any session)? Read-only, no authorization. */
+export async function liveAllocationOfTx(db: Tx | typeof prisma, studentId: string): Promise<boolean> {
+  return (await db.studentTransport.count({ where: { studentId, status: "LIVE" }, take: 1 })) > 0;
+}

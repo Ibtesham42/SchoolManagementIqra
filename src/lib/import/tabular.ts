@@ -162,7 +162,8 @@ export function storedZip(entries: readonly ZipEntry[]): Uint8Array {
 }
 
 function cap(rows: Table): Table {
-  if (rows.length > TABLE_LIMITS.maxRows) throw new ValidationError(`The file has more than ${TABLE_LIMITS.maxRows} rows.`, [{ path: "file", message: "Too many rows." }]);
+  // maxRows counts DATA rows: the header row comes on top ("up to 500 rows per file" means 500 records; 7F closure).
+  if (rows.length > TABLE_LIMITS.maxRows + 1) throw new ValidationError(`The file has more than ${TABLE_LIMITS.maxRows} rows.`, [{ path: "file", message: "Too many rows." }]);
   return rows.map((r) => {
     if (r.length > TABLE_LIMITS.maxCols) throw new ValidationError(`The file has more than ${TABLE_LIMITS.maxCols} columns.`, [{ path: "file", message: "Too many columns." }]);
     return r.map((c) => c.normalize("NFC").trim().slice(0, TABLE_LIMITS.maxCellChars));
@@ -203,7 +204,7 @@ export function assertNoExtraCells(rows: Table, rowNumbers?: readonly number[]):
 
 export function parseCsvTable(text: string): Table {
   const body = text.replace(/^﻿/, "");
-  const res = Papa.parse<string[]>(body, { skipEmptyLines: "greedy", preview: TABLE_LIMITS.maxRows + 1, dynamicTyping: false });
+  const res = Papa.parse<string[]>(body, { skipEmptyLines: "greedy", preview: TABLE_LIMITS.maxRows + 2, dynamicTyping: false });
   if (res.errors.some((e) => e.type === "Quotes")) throw unreadable("A quoted cell in the CSV isn't closed.");
   const table = cap(nonEmpty(res.data.map((r) => r.map((c) => String(c)))));
   assertNoExtraCells(table);
@@ -236,7 +237,7 @@ export async function parseXlsxTable(bytes: Uint8Array): Promise<Table> {
   }
   const ws = wb.worksheets[0];
   if (!ws) throw unreadable("The .xlsx file has no sheet.");
-  if (ws.actualRowCount > TABLE_LIMITS.maxRows || ws.actualColumnCount > TABLE_LIMITS.maxCols) {
+  if (ws.actualRowCount > TABLE_LIMITS.maxRows + 1 || ws.actualColumnCount > TABLE_LIMITS.maxCols) {
     throw new ValidationError(`The sheet is too large (at most ${TABLE_LIMITS.maxRows} rows and ${TABLE_LIMITS.maxCols} columns).`, [{ path: "file", message: "Too large." }]);
   }
   const read: { rowNo: number; cells: string[] }[] = [];

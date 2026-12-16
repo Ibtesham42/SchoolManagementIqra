@@ -16,7 +16,13 @@ export type NavIcon =
   | "payroll"
   | "fees"
   | "notices"
-  | "transport";
+  | "transport"
+  | "library"
+  | "certificates"
+  | "inventory"
+  | "schooldocs"
+  | "events"
+  | "reports";
 
 export interface NavItem {
   href: string;
@@ -106,6 +112,22 @@ export const NAV_ITEMS: NavItem[] = [
   // Phase 6C-M1 (P22): school notices — every staff role reads; notice.manage holders also write.
   // Phase 7A: transport — every permission is honoured at ALL only (holders of manage / assign also hold read).
   { href: "/erp/transport", label: "Transport", icon: "transport", anyOf: ["transport.read", "transport.manage", "transport.assign"], scope: { key: "transport.read", scopes: ["ALL"] } },
+  // Phase 7B: library — honoured at ALL only (the Student role's library.read SELF is the 7G portal grant: no menu link).
+  { href: "/erp/library", label: "Library", icon: "library", anyOf: ["library.read", "library.manage", "library.issue"], scope: { key: "library.read", scopes: ["ALL"] } },
+  // Phase 7C: certificates — prepare (School Admin, Admission Officer) / issue (Principal, VP); honoured at ALL only (enforced by the pages and the service).
+  { href: "/erp/certificates", label: "Certificates", icon: "certificates", anyOf: ["certificate.prepare", "certificate.issue"] },
+  // Phase 7D: inventory — read (School Admin, Principal, VP), manage (School Admin), approve disposals (Principal); ALL only (pages + service).
+  { href: "/erp/inventory", label: "Inventory", icon: "inventory", anyOf: ["inventory.read", "inventory.manage", "inventory.approve"] },
+  // Phase 7E: institutional records (schooldoc.read / manage) and internal events (every staff account: own duties).
+  { href: "/erp/school-documents", label: "School documents", icon: "schooldocs", anyOf: ["schooldoc.read", "schooldoc.manage"] },
+  { href: "/erp/events", label: "Events", icon: "events", anyOf: ["event.manage", "academic.read"] },
+  // Phase 7F-M4: the reports index (each report keeps its own gate; the page shows only what the user can open).
+  {
+    href: "/erp/reports",
+    label: "Reports",
+    icon: "reports",
+    anyOf: ["admission.read", "certificate.prepare", "certificate.issue", "employee.read", "attendance.employee.read", "payroll.prepare", "fee.report", "payroll.read", "transport.read", "transport.manage", "transport.assign", "library.read", "library.issue", "library.manage", "inventory.read", "inventory.manage", "inventory.approve", "schooldoc.read"],
+  },
   { href: "/erp/notices", label: "Notices", icon: "notices", anyOf: ["notice.read", "notice.manage"] },
   { href: "/erp/users", label: "Users", icon: "users", anyOf: ["user.read"] },
   { href: "/erp/roles", label: "Roles", icon: "roles", anyOf: ["role.manage"] },

@@ -4,7 +4,7 @@ import { toCsv } from "@/lib/csv";
 import { ConflictError } from "@/lib/errors";
 import { DEFAULT_SCHOOL_TIMEZONE, todayInTimeZone } from "@/lib/format";
 import { moneyString, toMoney } from "@/lib/money";
-import { authorize, type AuthContext } from "@/lib/rbac/authorize";
+import { authorizeExport, authorize, type AuthContext } from "@/lib/rbac/authorize";
 import { sessionOptions } from "@/modules/academic/academic.tx";
 import { readFeeSettingsTx } from "@/modules/settings/settings.service";
 import { sessionEnrollmentsOf, studentLabels } from "@/modules/students/enrollment-reads.tx";
@@ -293,7 +293,7 @@ export async function runFeeReport(ctx: AuthContext, q: ReportQuery): Promise<Re
 
 /** The same report as CSV (`fee.report` + `export.run`), formula-safe, audited without the data. */
 export async function exportFeeReport(ctx: AuthContext, q: ReportQuery): Promise<{ csv: string; rows: number; fileName: string }> {
-  authorize(ctx, "export.run");
+  authorizeExport(ctx);
   assertFeeReports(ctx);
   const t = await build(ctx, q, true);
   const csv = toCsv(t.header, t.totals ? [...t.rows, t.totals] : t.rows);

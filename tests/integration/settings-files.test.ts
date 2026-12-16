@@ -34,7 +34,7 @@ describe.skipIf(!enabled)("school settings, files and sessions (integration)", (
   const range = (y: number) => ({ name: sessionName(y), startDate: `${y}-04-01`, endDate: `${y + 1}-03-31` });
   let superCtx: Awaited<ReturnType<typeof m.validateSessionToken>>;
   let teacherCtx: Awaited<ReturnType<typeof m.validateSessionToken>>;
-  let previousCurrent: string | null = null;
+  let previousCurrent: string | null | undefined = undefined; // undefined = never read
   let driver: InstanceType<typeof m.MemoryDriver>;
   const createdSessionIds: string[] = [];
 
@@ -62,7 +62,8 @@ describe.skipIf(!enabled)("school settings, files and sessions (integration)", (
 
   afterAll(async () => {
     const { prisma } = m;
-    await prisma.schoolSetting.updateMany({ where: { id: "default" }, data: { currentAcademicSessionId: previousCurrent } });
+    // Restore only what beforeAll actually read: a setup that failed earlier must not write defaults over real settings (KI-118 follow-up).
+    if (previousCurrent !== undefined) await prisma.schoolSetting.updateMany({ where: { id: "default" }, data: { currentAcademicSessionId: previousCurrent } });
     await prisma.academicSession.deleteMany({ where: { id: { in: createdSessionIds } } });
     await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
     m.setStorageDriverForTests(undefined);

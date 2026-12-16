@@ -53,7 +53,7 @@ describe("read-time re-check and portal refusal (before any database access)", (
     expect(src).toMatch(/hasPermission\(ctx, p\) && scopeFor\(ctx, p\) === "ALL"/);
     for (const fn of ["listStaffNotifications", "countStaffUnread", "openStaffNotification", "markAllStaffNotificationsRead"]) {
       const body = src.slice(src.indexOf(`export async function ${fn}`));
-      expect(body.slice(0, 900), fn).toMatch(/allowed\(ctx, /);
+      expect(body.slice(0, 900), fn).toMatch(/staffRowVisible\(ctx, /);
     }
   });
   it("every seeded role with transport.read at ALL would see transport alerts; others wouldn't", () => {
@@ -118,6 +118,11 @@ describe("cron route", () => {
   it("alerts run after the cleanup and can't hide its result (source)", () => {
     const src = read("src", "app", "api", "cron", "cleanup", "route.ts");
     expect(src.indexOf("runCleanup()")).toBeLessThan(src.indexOf("runTransportDailyAlerts()"));
-    expect(src).toMatch(/alerts = \{ transport: "failed" \}/);
+    expect(src.indexOf("runTransportDailyAlerts()")).toBeLessThan(src.indexOf("runLibraryDailyAlerts()"));
+    expect(src.indexOf("runLibraryDailyAlerts()")).toBeLessThan(src.indexOf("runInventoryDailyAlerts()"));
+    expect(src.indexOf("runInventoryDailyAlerts()")).toBeLessThan(src.indexOf("runSchoolDocsDailyAlerts()"));
+    // Each step defaults to "failed" and is caught on its own (7B-M5, 7D): one failing never hides the cleanup or the others.
+    expect(src).toMatch(/\{ transport: "failed", library: "failed", inventory: "failed", schooldocs: "failed" \}/);
+    expect(src.match(/\} catch \(e\) \{/g)?.length).toBeGreaterThanOrEqual(3);
   });
 });

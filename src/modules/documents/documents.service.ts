@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createElement } from "react";
 import { audit } from "@/lib/audit";
-import { prisma } from "@/lib/db";
+import { prisma, type Tx } from "@/lib/db";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { renderPdf } from "@/lib/pdf/render";
 import { authorize, type AuthContext } from "@/lib/rbac/authorize";
@@ -45,11 +45,74 @@ export interface IssueDocumentInput {
   /** The record the document is about, already authorized by the calling module's policy. */
   subject: { type: string; id: string };
   fileName: string;
+  /** Upload purpose of the stored PDF: `certificate.pdf` for certificates (read with certificate.issue), else `document.pdf`. */
+  purpose?: "document.pdf" | "certificate.pdf";
 }
 
 const SUBJECT_TYPE = /^[A-Z][A-Za-z]{1,39}$/;
 const SUBJECT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const actorOf = (ctx: AuthContext) => ({ userId: ctx.userId, label: ctx.username, ipHash: ctx.ipHash, requestId: ctx.requestId });
+
+/** A rendered, privately stored (not yet recorded) issued document. Hand it to `recordIssuedDocumentTx` or `discardIssuedDocument`. */
+export interface PreparedIssuedDocument {
+  readonly id: string;
+  readonly codeHash: string;
+  readonly keyVersion: number;
+  /** Shown once to the caller (printed on the PDF); never stored, logged or audited. */
+  readonly verificationCode: string;
+  readonly upload: Awaited<ReturnType<typeof prepareUpload>>;
+}
+
+/**
+ * ADR-050 step 1 — outside any transaction: code → hash → render → private upload. Does NOT authorize: the calling
+ * module (documents.service `issueDocument`, certificates/*.service) authorizes first. Callers are allowlisted by a
+ * source-scan unit test.
+ */
+export async function prepareIssuedDocument(
+  ctx: AuthContext,
+  input: IssueDocumentInput,
+  render: (verificationCode: string) => Promise<Uint8Array>,
+): Promise<PreparedIssuedDocument> {
+  if (!SUBJECT_TYPE.test(input.subject.type) || !SUBJECT_ID.test(input.subject.id)) throw new ValidationError("Invalid document subject.");
+  const code = generateVerificationCode();
+  const keyVersion = currentVerificationKeyVersion();
+  const codeHash = hashVerificationCode(code, keyVersion); // fails early if the key is not configured
+  const id = randomBytes(16).toString("hex");
+  const verificationCode = formatVerificationCode(code);
+  const pdf = await render(verificationCode);
+  const upload = await prepareUpload(ctx, input.purpose ?? "document.pdf", pdf, input.fileName, { type: "GeneratedDocument", id });
+  if (upload.visibility !== "PRIVATE") {
+    await discardUpload(upload);
+    throw new Error("Generated documents must be stored privately."); // guards a future rule edit
+  }
+  return { id, codeHash, keyVersion, verificationCode, upload };
+}
+
+/** ADR-050 step 2 — inside the caller's transaction: records the file and the registry row, and audits (never the code). */
+export async function recordIssuedDocumentTx(tx: Tx, ctx: AuthContext, prepared: PreparedIssuedDocument, input: IssueDocumentInput): Promise<{ id: string }> {
+  const file = await recordUpload(tx, ctx, prepared.upload);
+  await tx.generatedDocument.create({
+    data: {
+      id: prepared.id,
+      type: input.type,
+      verificationCodeHash: prepared.codeHash,
+      verificationKeyVersion: prepared.keyVersion,
+      subjectType: input.subject.type,
+      subjectId: input.subject.id,
+      fileId: file.id,
+      generatedById: ctx.userId,
+    },
+    select: { id: true },
+  });
+  // The code itself is never audited, logged or stored.
+  await audit(tx, actorOf(ctx), { action: "document.issue", entityType: "GeneratedDocument", entityId: prepared.id, after: { type: input.type, subjectType: input.subject.type, subjectId: input.subject.id, fileId: file.id } });
+  return { id: prepared.id };
+}
+
+/** Removes the stored bytes of a prepared document whose transaction failed. */
+export async function discardIssuedDocument(prepared: PreparedIssuedDocument): Promise<void> {
+  await discardUpload(prepared.upload);
+}
 
 /**
  * Registers and stores an issued PDF. `render` receives the verification code so it can be printed
@@ -62,42 +125,14 @@ export async function issueDocument(
   render: (verificationCode: string) => Promise<Uint8Array>,
 ): Promise<{ id: string; verificationCode: string }> {
   authorize(ctx, "document.generate");
-  if (!SUBJECT_TYPE.test(input.subject.type) || !SUBJECT_ID.test(input.subject.id)) throw new ValidationError("Invalid document subject.");
-
-  const code = generateVerificationCode();
-  const keyVersion = currentVerificationKeyVersion();
-  const codeHash = hashVerificationCode(code, keyVersion); // fails early if the key is not configured
-  const id = randomBytes(16).toString("hex");
-  const pdf = await render(formatVerificationCode(code));
-  const prepared = await prepareUpload(ctx, "document.pdf", pdf, input.fileName, { type: "GeneratedDocument", id });
-  if (prepared.visibility !== "PRIVATE") {
-    await discardUpload(prepared);
-    throw new Error("Generated documents must be stored privately."); // guards a future rule edit
-  }
+  const prepared = await prepareIssuedDocument(ctx, input, render);
   try {
-    await prisma.$transaction(async (tx) => {
-      const file = await recordUpload(tx, ctx, prepared);
-      await tx.generatedDocument.create({
-        data: {
-          id,
-          type: input.type,
-          verificationCodeHash: codeHash,
-          verificationKeyVersion: keyVersion,
-          subjectType: input.subject.type,
-          subjectId: input.subject.id,
-          fileId: file.id,
-          generatedById: ctx.userId,
-        },
-        select: { id: true },
-      });
-      // The code itself is never audited, logged or stored.
-      await audit(tx, actorOf(ctx), { action: "document.issue", entityType: "GeneratedDocument", entityId: id, after: { type: input.type, subjectType: input.subject.type, subjectId: input.subject.id, fileId: file.id } });
-    });
+    await prisma.$transaction((tx) => recordIssuedDocumentTx(tx, ctx, prepared, input));
   } catch (e) {
-    await discardUpload(prepared);
+    await discardIssuedDocument(prepared);
     throw e;
   }
-  return { id, verificationCode: formatVerificationCode(code) };
+  return { id: prepared.id, verificationCode: prepared.verificationCode };
 }
 
 /**
@@ -117,6 +152,25 @@ export async function revokeDocument(ctx: AuthContext, id: string, reason: strin
     }
     await audit(tx, actorOf(ctx), { action: "document.revoke", entityType: "GeneratedDocument", entityId: id, after: { reason: why } });
   });
+}
+
+/**
+ * Revokes inside the caller's transaction (certificate cancel / duplicate, PHASE_7_PLAN §2.7). No authorization: the
+ * certificates service authorized certificate.issue. Allowlisted caller (source-scan test). Returns false if it was
+ * already revoked.
+ */
+export async function revokeIssuedDocumentTx(tx: Tx, ctx: AuthContext, id: string, reason: string): Promise<boolean> {
+  const why = reason.trim().slice(0, 500);
+  const updated = await tx.generatedDocument.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: new Date(), revokedById: ctx.userId, revocationReason: why } });
+  if (updated.count === 0) return false;
+  await audit(tx, actorOf(ctx), { action: "document.revoke", entityType: "GeneratedDocument", entityId: id, after: { reason: why } });
+  return true;
+}
+
+/** The registry facts a certificate needs (its file, revocation). No authorization: allowlisted callers authorize. */
+export async function issuedDocumentStateTx(db: Tx | typeof prisma, id: string): Promise<{ fileId: string | null; revoked: boolean } | null> {
+  const row = await db.generatedDocument.findUnique({ where: { id }, select: { fileId: true, revokedAt: true } });
+  return row ? { fileId: row.fileId, revoked: row.revokedAt !== null } : null;
 }
 
 /** Everything the public verification page may show. No names, ids, subjects or files. */

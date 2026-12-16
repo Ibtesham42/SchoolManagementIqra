@@ -24,3 +24,14 @@ export async function permissionHolderIdsTx(db: Tx | typeof prisma, key: Permiss
   });
   return rows.map((r) => r.id);
 }
+
+/**
+ * Phase 7E-M3: the staff account linked to each employee (active, not deleted, not a portal account) — duty notices go
+ * to the duty holder's own account only. Employees with no usable account are absent from the map. Bounded.
+ */
+export async function staffAccountsForEmployeesTx(db: Tx | typeof prisma, employeeIds: readonly string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(employeeIds)].slice(0, MAX_HOLDERS);
+  if (ids.length === 0) return new Map();
+  const rows = await db.user.findMany({ where: { employeeId: { in: ids }, isActive: true, deletedAt: null, guardianId: null, studentId: null }, select: { id: true, employeeId: true } });
+  return new Map(rows.filter((r) => r.employeeId).map((r) => [r.employeeId!, r.id]));
+}

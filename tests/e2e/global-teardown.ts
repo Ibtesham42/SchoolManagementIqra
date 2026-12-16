@@ -2,6 +2,7 @@ import { rmSync } from "node:fs";
 import { E2E_USERS_WHERE, FIXTURE_ID_RE, ONLY_E2E_BUCKETS_SQL } from "./e2e-clients";
 import { connectVerified, E2E_ACTOR_LABEL, e2eBucketMarkers, e2eEnv } from "./global-setup";
 import { removeHrFixtures } from "./hr-fixture";
+import { PHASE7_LEFTOVER_SQL, removePhase7Fixtures, restorePhase7Settings } from "./phase7-fixture";
 import { removePortalFixtures } from "./portal-fixture";
 
 /**
@@ -14,6 +15,17 @@ export default async function globalTeardown() {
   if (!env.E2E_DATABASE_URL) return;
   const client = await connectVerified(env);
   try {
+    // Phase 7 closure: settings phase7.spec switched (if its afterAll did not run) and the rows its journeys wrote. Own
+    // transaction, BEFORE the accounts go (student_import_window → "user" is RESTRICT).
+    try {
+      await client.query("BEGIN");
+      if (await restorePhase7Settings(client)) console.log("[e2e] restored school settings left switched by phase7.spec");
+      await removePhase7Fixtures(client);
+      await client.query("COMMIT");
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      console.error("[e2e] phase 7 fixtures not removed:", e instanceof Error ? e.message : "unknown");
+    }
     await client.query("BEGIN");
     await client.query(`SELECT pg_advisory_xact_lock(hashtext('school_erp.super_admin_guard'))`);
     const { rows } = await client.query<{ id: string; username: string }>(`DELETE FROM "user" WHERE ${E2E_USERS_WHERE} RETURNING id, username`, [FIXTURE_ID_RE]);
@@ -49,7 +61,7 @@ export default async function globalTeardown() {
 /** M6 review L-2: local credentials and saved sessions are removed on every exit path (also when the leftover check throws). */
 function removeLocalSecrets(): void {
   // transport.spec and ui-audit.spec signed-in states (session cookies of the now-deleted e2e accounts).
-  for (const f of ["e2e-credentials.json", "transport-admin.json", "marks-admin.json", "ui-audit-admin.json", "ui-audit-parent.json"]) {
+  for (const f of ["e2e-credentials.json", "transport-admin.json", "marks-admin.json", "ui-audit-admin.json", "ui-audit-parent.json", "phase7-admin.json", "phase7-checker.json"]) {
     try {
       rmSync(`playwright/.cache/${f}`, { force: true });
     } catch {
@@ -77,6 +89,7 @@ async function countFixtureLeftovers(client: Awaited<ReturnType<typeof connectVe
     classes: `SELECT count(*)::int AS n FROM school_class WHERE id ~ $1 AND name LIKE 'E2E Audit Class %'`,
     marksSheets: `SELECT count(*)::int AS n FROM marks_sheet WHERE academic_session_id IN (${e2eSessions})`,
     examMarks: `SELECT count(*)::int AS n FROM examination_marks WHERE academic_session_id IN (${e2eSessions})`,
+    ...PHASE7_LEFTOVER_SQL,
   };
   const out: Record<string, number> = {};
   for (const [k, sql] of Object.entries(q)) {

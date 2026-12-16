@@ -68,6 +68,6 @@ export function canManageEmployees(ctx: AuthContext): boolean {
 export function canViewAttendanceSummary(ctx: AuthContext): boolean {
   return (
     (hasPermission(ctx, "attendance.employee.read") && scopeFor(ctx, "attendance.employee.read") === "ALL") ||
-    hasPermission(ctx, "payroll.prepare")
+    (hasPermission(ctx, "payroll.prepare") && scopeFor(ctx, "payroll.prepare") === "ALL")
   );
 }
