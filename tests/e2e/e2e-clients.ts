@@ -14,34 +14,19 @@ export const E2E_CLIENT_IPS = {
 } as const;
 
 /**
- * Markers that identify rate-limit buckets created by the e2e run (src/lib/rate-limit.ts key format
- * `<rule>:<hash("rl:"+subject)>:[<hash("rlq:"+qualifier)>:]<window>`):
- *   - per-IP buckets: subject = hash(ip) (clientIpHash), and the (username, IP) buckets: qualifier = hash(ip);
- *   - per-subject buckets for e2e usernames and user ids (login failures, exports, uploads …).
- * Delete with ONLY_E2E_BUCKETS_SQL so real buckets (other IPs, other users) are never touched.
+ * Owner rule (2026-12-16): the teardown removes only rate-limit buckets whose SUBJECT is one of this run's accounts (user
+ * id or username, src/lib/rate-limit.ts key format `<rule>:<hash("rl:"+subject)>:…`). Buckets keyed by the e2e client
+ * IPs are shared by every run and are left to expire (never deleted by the e2e harness).
  */
-export function e2eRateLimitMarkers(secret: string, subjects: readonly string[] = []): string[] {
-  const markers: string[] = [];
-  for (const ip of Object.values(E2E_CLIENT_IPS)) {
-    const ipHash = hashIdentifierWith(secret, ip);
-    markers.push(hashIdentifierWith(secret, `rl:${ipHash}`), hashIdentifierWith(secret, `rlq:${ipHash}`));
-  }
-  for (const s of subjects) markers.push(hashIdentifierWith(secret, `rl:${s}`));
-  return markers;
+export function e2eSubjectMarkers(secret: string, subjects: readonly string[]): string[] {
+  return subjects.map((s) => hashIdentifierWith(secret, `rl:${s}`));
 }
 
-/** $1 = e2eRateLimitMarkers(...). Hashes are 32 hex characters between colons, so a marker can't match by accident. */
-export const ONLY_E2E_BUCKETS_SQL = `DELETE FROM rate_limit_bucket WHERE EXISTS (SELECT 1 FROM unnest($1::text[]) AS m WHERE position(':' || m || ':' in key) > 0)`;
+/** $1 = e2eSubjectMarkers(...). Hashes are 32 hex characters between colons, so a marker can't match by accident. */
+export const ONLY_MARKED_BUCKETS_SQL = `DELETE FROM rate_limit_bucket WHERE EXISTS (SELECT 1 FROM unnest($1::text[]) AS m WHERE position(':' || m || ':' in key) > 0)`;
 
 /**
- * Security review 2026-12-06 L3: e2e records are recognised by PROVENANCE, not by name alone — a real account may be
- * called "e2e-…" (usernames allow dashes) and a real session "E2E-…". Fixture rows get ids `e2e` + 20 hex characters
- * (23 characters; the app's cuid2 ids are 24), so FIXTURE_ID_RE never matches an app-generated id.
+ * Read only: e2e fixture ids are `e2e` + 20 hex characters (23; the app's cuid2 ids are 24). Since 2026-12-16 the first 8
+ * hex are the run id (run-ledger.ts). Never used to choose rows to DELETE.
  */
 export const FIXTURE_ID_RE = "^e2e[0-9a-f]{20}$";
-
-/**
- * e2e users: an `e2e-` username AND either a fixture id or created (audited `user.create`) by a fixture account — the
- * accounts admin.spec creates through the UI get normal ids. $1 = FIXTURE_ID_RE.
- */
-export const E2E_USERS_WHERE = `username LIKE 'e2e-%' AND (id ~ $1 OR id IN (SELECT entity_id FROM audit_log WHERE action = 'user.create' AND entity_type = 'User' AND actor_id ~ $1))`;

@@ -16,7 +16,6 @@ describe("migration 20261215000300 — student import window (static review)", (
     expect(code).toContain("SET LOCAL lock_timeout = '5s';");
     expect(sql).toMatch(/Review status: (AWAITING OWNER SQL APPROVAL|SQL approved by the owner \d{4}-\d{2}-\d{2})\./);
     const all = readdirSync(new URL("../../prisma/migrations/", import.meta.url)).filter((n) => /^\d{14}_/.test(n)).sort();
-    expect(all.at(-1)).toBe(NAME);
     expect(all.indexOf(NAME)).toBeGreaterThan(all.indexOf("20261215000200_phase7e_records_events"));
   });
   it("expand-only: exactly one new table; no drop / delete / update / trigger / function", () => {

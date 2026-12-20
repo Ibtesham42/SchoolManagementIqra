@@ -234,9 +234,11 @@ describe("S-05 / S-06: test runs write only to an allow-listed, verified target"
   it("e2e setup/teardown: guarded, Super Admin lock first, audited, teardown wired", () => {
     const setupSrc = src("tests/e2e/global-setup.ts");
     expect(setupSrc).not.toMatch(/\/prod\/i/);
-    expect(setupSrc.indexOf("connectVerified(env)")).toBeLessThan(setupSrc.indexOf('DELETE FROM "user"'));
-    expect(setupSrc.indexOf("super_admin_guard")).toBeLessThan(setupSrc.indexOf('DELETE FROM "user"'));
-    expect(setupSrc).toMatch(/INSERT INTO audit_log/);
+    // Owner rule 2026-12-16: setup deletes nothing in the database; it creates (run-fixtures.ts) after guard + lock.
+    expect(setupSrc).not.toMatch(/DELETE FROM/);
+    expect(setupSrc.indexOf("connectVerified(env)")).toBeLessThan(setupSrc.indexOf("createRunFixtures(client"));
+    expect(setupSrc.indexOf("super_admin_guard")).toBeLessThan(setupSrc.indexOf("createRunFixtures(client"));
+    expect(src("tests/e2e/run-fixtures.ts")).toMatch(/INSERT INTO audit_log/);
     expect(src("playwright.config.ts")).toMatch(/globalTeardown: "\.\/tests\/e2e\/global-teardown\.ts"/);
     expect(src("tests/e2e/global-teardown.ts")).toMatch(/connectVerified\(env\)/);
   });

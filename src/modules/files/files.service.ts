@@ -176,6 +176,8 @@ export interface FileForDownload {
    * row can say PUBLIC yet be Super Admin–only.
    */
   publiclyReadable: boolean;
+  /** Upload purpose (Phase 8B-M2: the file route applies the CMS publication gate to cms.* files). */
+  purpose: string;
 }
 
 /**
@@ -187,6 +189,19 @@ const PUBLIC_CACHE_TTL_MS = 10 * 60 * 1000;
 const PUBLIC_CACHE_MAX_ENTRIES = 32;
 const PUBLIC_CACHE_MAX_BYTES = 1024 * 1024;
 const publicCache = new Map<string, { file: FileForDownload; expires: number }>();
+
+/**
+ * Phase 8B-M1: which of these file ids are live PUBLIC files of the given upload purposes (CMS content may only point at
+ * those). Inside the caller's transaction; FOR SHARE so a concurrent retire waits for the publish to commit.
+ */
+export async function livePublicFileIds(tx: Tx, ids: readonly string[], purposes: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM stored_file
+    WHERE id = ANY(${[...ids]}::text[]) AND visibility = 'PUBLIC' AND deleted_at IS NULL AND purpose = ANY(${[...purposes]}::text[])
+    FOR SHARE`;
+  return new Set(rows.map((r) => r.id));
+}
 
 /** Test hook. */
 export function clearPublicFileCache(): void {
@@ -211,7 +226,7 @@ export async function readStoredFile(ctx: AuthContext | null, fileId: string, ac
   if (ctx && !publiclyReadable) { // every non-public read (PRIVATE or legacy) is audited
     await prisma.$transaction((tx) => audit(tx, actorOf(ctx), { action: "file.download", entityType: "StoredFile", entityId: file.id }));
   }
-  const result: FileForDownload = { bytes, mimeType: file.mimeType, originalName: file.originalName, visibility: file.visibility, sha256: file.sha256, publiclyReadable };
+  const result: FileForDownload = { bytes, mimeType: file.mimeType, originalName: file.originalName, visibility: file.visibility, sha256: file.sha256, publiclyReadable, purpose: file.purpose };
   // Cache only what anonymous visitors may read anyway (never PRIVATE or legacy files).
   if (publiclyReadable && bytes.length <= PUBLIC_CACHE_MAX_BYTES) {
     if (publicCache.size >= PUBLIC_CACHE_MAX_ENTRIES) publicCache.delete(publicCache.keys().next().value!);

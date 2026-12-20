@@ -10,6 +10,8 @@ const LOGO_OWNER = { type: "SchoolSetting", id: "default" };
 const PDF = Buffer.from("%PDF-1.7\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
 /** Minimal JPEG (SOI, APP0/JFIF, EOI) — enough for magic-byte detection. */
 const JPEG_SAMPLE = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9]);
+// Minimal RIFF/WEBP header: enough for magic-byte detection (cms.image stores re-encoded WebP only).
+const WEBP_SAMPLE = Buffer.concat([Buffer.from("RIFF"), Buffer.from([0x1a, 0, 0, 0]), Buffer.from("WEBPVP8 "), Buffer.alloc(10)]);
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64");
 
 function ctx(perms: string[], opts: Partial<AuthContext> = {}): AuthContext {
@@ -76,7 +78,7 @@ describe("prepareUpload (document.pdf)", () => {
     for (const [purpose, rule] of Object.entries(UPLOAD_RULES)) {
       // A sample of a type the purpose accepts (e.g. "student.photo" stores re-encoded JPEG only).
       const allowed: readonly string[] = rule.allowed;
-      const bytes = allowed.includes("application/pdf") ? PDF : allowed.includes("image/png") ? PNG : JPEG_SAMPLE;
+      const bytes = allowed.includes("application/pdf") ? PDF : allowed.includes("image/png") ? PNG : allowed.includes("image/webp") ? WEBP_SAMPLE : JPEG_SAMPLE;
       const owner = { type: rule.ownerType, id: "o1" };
       const p = await prepareUpload(ctx([rule.uploadPermission]), purpose as keyof typeof UPLOAD_RULES, bytes, "f", owner);
       expect(p.encrypted).toBe(rule.visibility === "PRIVATE");

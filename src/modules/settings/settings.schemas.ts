@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { canonicalTimeZone, isValidTimeZone } from "@/lib/timezones";
+import { isGoogleMapsEmbedUrl } from "@/modules/cms/cms.rules";
 
 /** Valid IANA time zones known to this runtime (e.g. "Asia/Kolkata"); legacy names accepted. */
 export { isValidTimeZone };
@@ -274,4 +275,84 @@ export const librarySettingsFormSchema = z
       loanRules: { STUDENT: rule("student", "studentMaxOpen"), EMPLOYEE: rule("staff", "staffMaxOpen") },
       fines: { perDay: v.finePerDay, graceDays: v.graceDays, cap: v.fineCap, staffFines: v.staffFines },
     });
+  });
+
+/**
+ * Phase 8C-M1 (P8-O3, owner-approved 2026-12-16): `features.website` — the public site's map and social links. Read
+ * through `readWebsiteSettings`; a missing or invalid block means no map and no links. Saved by `cms.publish` holders.
+ * - mapEmbedUrl: a Google Maps embed address only (https://www.google.com/maps/embed?…). The CSP frame-src allows exactly
+ *   that origin, so any other address could not be framed anyway; it is refused when saved.
+ * - socialLinks: at most one https link per network.
+ */
+export const SOCIAL_NETWORKS = ["facebook", "instagram", "youtube", "x", "linkedin"] as const;
+export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
+export const SOCIAL_LABELS: Record<SocialNetwork, string> = { facebook: "Facebook", instagram: "Instagram", youtube: "YouTube", x: "X (Twitter)", linkedin: "LinkedIn" };
+export const MAP_EMBED_MAX = 2000;
+
+/**
+ * Pure: what staff paste → the embed address. Google's "Embed a map" gives a whole `<iframe src="…">` snippet; only its
+ * `src` is kept (the rest of the snippet is never stored or rendered). Empty → null. Anything else is returned as typed
+ * (the schema then refuses it if it isn't an embed address).
+ */
+export function normalizeMapInput(raw: string): string | null {
+  const v = raw.trim();
+  if (v === "") return null;
+  if (/^<iframe[\s>]/i.test(v)) {
+    const m = v.match(/\ssrc\s*=\s*"([^"]*)"/i) ?? v.match(/\ssrc\s*=\s*'([^']*)'/i);
+    return m ? m[1]!.replace(/&amp;/g, "&").trim() : v;
+  }
+  return v;
+}
+
+const httpsUrl = z
+  .string()
+  .trim()
+  .max(300)
+  .refine((v) => {
+    try {
+      const u = new URL(v);
+      return u.protocol === "https:" && !u.username && !u.password && u.hostname.includes(".");
+    } catch {
+      return false;
+    }
+  }, "Use a full https:// address.");
+
+export const websiteSettingsSchema = z
+  .object({
+    mapEmbedUrl: z.string().refine(isGoogleMapsEmbedUrl, "Paste the Google Maps embed address (Share → Embed a map); it starts with https://www.google.com/maps/embed?").nullable().default(null),
+    socialLinks: z
+      .array(z.object({ network: z.enum(SOCIAL_NETWORKS), url: httpsUrl }).strict())
+      .max(SOCIAL_NETWORKS.length)
+      .refine((a) => new Set(a.map((l) => l.network)).size === a.length, "One link per network.")
+      .default([]),
+  })
+  .strict();
+export type WebsiteSettings = z.infer<typeof websiteSettingsSchema>;
+
+export function readWebsiteSettings(features: unknown): WebsiteSettings {
+  const block = features && typeof features === "object" ? (features as Record<string, unknown>).website : undefined;
+  const parsed = websiteSettingsSchema.safeParse(block ?? {});
+  return parsed.success ? parsed.data : websiteSettingsSchema.parse({});
+}
+
+/** Phase 8C-M1: the website settings form (text fields from FormData; an empty social field = no link). */
+export const websiteSettingsFormSchema = z
+  .object({
+    mapEmbedUrl: z.string().max(MAP_EMBED_MAX + 500, "That is too long for a map address."),
+    ...Object.fromEntries(SOCIAL_NETWORKS.map((n) => [`social_${n}`, z.string().trim().max(300)])),
+  })
+  .strict()
+  .transform((v, ctx) => {
+    const raw = v as Record<string, string>;
+    const parsed = websiteSettingsSchema.safeParse({
+      mapEmbedUrl: normalizeMapInput(raw.mapEmbedUrl ?? ""),
+      socialLinks: SOCIAL_NETWORKS.filter((n) => (raw[`social_${n}`] ?? "") !== "").map((n) => ({ network: n, url: raw[`social_${n}`] })),
+    });
+    if (parsed.success) return parsed.data;
+    for (const issue of parsed.error.issues) {
+      const [first, index] = issue.path;
+      const field = first === "socialLinks" && typeof index === "number" ? `social_${SOCIAL_NETWORKS.filter((n) => (raw[`social_${n}`] ?? "") !== "")[index]}` : String(first ?? "mapEmbedUrl");
+      ctx.addIssue({ code: "custom", message: issue.message, path: [field] });
+    }
+    return z.NEVER;
   });

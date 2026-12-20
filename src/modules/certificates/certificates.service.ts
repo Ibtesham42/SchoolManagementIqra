@@ -5,6 +5,7 @@ import { isUniqueViolationOf } from "@/lib/db-errors";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
 import { todayInTimeZone } from "@/lib/format";
 import { renderPdf } from "@/lib/pdf/render";
+import { verifyAddress } from "@/lib/public-url";
 import { authorizeExport, authorize, hasPermission, scopeFor, type AuthContext } from "@/lib/rbac/authorize";
 import { toCsv } from "@/lib/csv";
 import { ensureSequenceAtLeast, formatSequence, nextSequence, sequenceKey, type FormatTokens } from "@/lib/sequence";
@@ -405,7 +406,7 @@ async function completeIssue(ctx: AuthContext, id: string, snapshot: Certificate
   try {
     const branding = await loadBranding();
     prepared = await prepareIssuedDocument(ctx, docInput, async (code) =>
-      renderPdf(createElement(CertificateDocument, { branding, snapshot, verificationCode: code, duplicate, generatedAt: new Date() })),
+      renderPdf(createElement(CertificateDocument, { branding, snapshot, verificationCode: code, verifyAt: verifyAddress(), duplicate, generatedAt: new Date() })),
     );
   } catch (e) {
     console.error("[certificates] render failed", e instanceof Error ? e.name : "unknown");

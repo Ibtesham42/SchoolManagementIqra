@@ -6,7 +6,8 @@
  *    No 'unsafe-inline'. Development also needs 'unsafe-eval' for React Refresh.
  *  - style-src 'unsafe-inline': Radix/Tailwind set inline style attributes; styles can't run code.
  *  - img-src: self, data:/blob: (previews), Cloudinary for public media (ADR-018).
- *  - frame-src 'none' for now; Phase 2 adds the Google Maps embed origin explicitly.
+ *  - frame-src: Google Maps embeds only (P8-O3, owner-approved 2026-12-16; the contact map). Embed addresses are
+ *    validated to https://www.google.com/maps/embed… when saved (cms.rules isGoogleMapsEmbedUrl).
  */
 export function buildCsp({ nonce, dev, https }: { nonce: string; dev: boolean; https: boolean }): string {
   const directives: Record<string, string[]> = {
@@ -16,7 +17,7 @@ export function buildCsp({ nonce, dev, https }: { nonce: string; dev: boolean; h
     "img-src": ["'self'", "data:", "blob:", "https://res.cloudinary.com"],
     "font-src": ["'self'"],
     "connect-src": ["'self'", ...(dev ? ["ws:"] : [])],
-    "frame-src": ["'none'"],
+    "frame-src": ["https://www.google.com"],
     "frame-ancestors": ["'none'"],
     "form-action": ["'self'"],
     "base-uri": ["'none'"],

@@ -10,7 +10,7 @@ import { connectVerified, e2eEnv } from "./global-setup";
  * import template (XLSX written by exceljs on the server), fill in a mark, upload it (parsed by exceljs on the server),
  * check the preview, confirm, and read the saved mark back. Uses the ui-audit family's synthetic exam (portal-fixture
  * enrollFixtureChild: exam open for marks entry, theory out of 100, the audit child enrolled in the fixture section).
- * The saved marks sheet and mark are removed by removePortalFixtures. Runs once (desktop-chrome project).
+ * The saved marks sheet and mark are removed by global-teardown (they hang off this run's fixture exam subject). Runs once (desktop-chrome project).
  */
 test.skip(!process.env.E2E_DATABASE_URL, "PENDING: needs a seeded development/test database (E2E_DATABASE_URL)");
 

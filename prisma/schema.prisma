@@ -143,6 +143,17 @@ model User {
   importWindowsOpened StudentImportWindow[] @relation("StudentImportWindowOpenedBy")
   importWindowsClosed StudentImportWindow[] @relation("StudentImportWindowClosedBy")
 
+  // Phase 8 — public website CMS and admission enquiries
+  cmsPagesCreated       CmsPage[]          @relation("CmsPageCreatedBy")
+  cmsPagesPublished     CmsPage[]          @relation("CmsPagePublishedBy")
+  cmsPostsCreated       CmsPost[]          @relation("CmsPostCreatedBy")
+  cmsPostsPublished     CmsPost[]          @relation("CmsPostPublishedBy")
+  cmsDownloadsCreated   CmsDownload[]      @relation("CmsDownloadCreatedBy")
+  cmsDownloadsPublished CmsDownload[]      @relation("CmsDownloadPublishedBy")
+  cmsAlbumsCreated      CmsGalleryAlbum[]  @relation("CmsAlbumCreatedBy")
+  cmsAlbumsPublished    CmsGalleryAlbum[]  @relation("CmsAlbumPublishedBy")
+  enquiriesHandled      AdmissionEnquiry[] @relation("EnquiryHandledBy")
+
   @@index([isActive])
   @@map("user")
 }
@@ -474,6 +485,9 @@ model StoredFile {
   vehicleDocument   VehicleDocument?   @relation("VehicleDocumentFile")
   schoolDocument    SchoolDocument?    @relation("SchoolDocumentFile")
   crewLicence       TransportCrew?     @relation("CrewLicenceFile")
+  cmsPostCover      CmsPost?           @relation("CmsPostCover")
+  cmsDownload       CmsDownload?       @relation("CmsDownloadFile")
+  cmsGalleryImage   CmsGalleryImage?   @relation("CmsGalleryImageFile")
 
   @@index([sha256])
   @@index([visibility])
@@ -3670,4 +3684,245 @@ model StudentImportWindow {
   @@index([openedAt])
   @@index([closedAt])
   @@map("student_import_window")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase 8 — public website CMS (PHASE_8_PLAN.md §2.3) and admission enquiries
+// Public reads go only through modules/cms/cms.public.ts (published, window open, not deleted).
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum CmsStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum CmsPostKind {
+  NOTICE // public notice board (separate from the internal Notice model, P22 / P8-O10)
+  NEWS
+  EVENT
+}
+
+enum CmsMenuLocation {
+  HEADER
+  FOOTER
+}
+
+enum EnquiryStatus {
+  NEW
+  CONTACTED
+  CLOSED
+}
+
+/// A website page. Editors change its sections (drafts); PUBLISHING copies the page and its visible sections into
+/// `published` (P8-O6) — the public site reads only that snapshot, so a draft can never be shown publicly.
+model CmsPage {
+  id               String    @id @default(cuid(2))
+  /// URL segment ("home", "about", …). CHECK: lower-case letters, digits and single dashes.
+  slug             String    @unique @db.VarChar(80)
+  title            String    @db.VarChar(150)
+  /// Meta description for search engines and link previews.
+  description      String?   @db.VarChar(300)
+  /// home / about / academics / admissions / contact: created by the service, never deleted.
+  isSystem         Boolean   @default(false) @map("is_system")
+  /// The published snapshot { title, description, sections: [{ type, content }] }; null = not published.
+  published        Json?
+  publishedAt      DateTime? @map("published_at") @db.Timestamptz(3)
+  publishedById    String?   @map("published_by_id")
+  /// Increments on every publish (cache key and audit reference).
+  publishedVersion Int       @default(0) @map("published_version")
+  createdById      String?   @map("created_by_id")
+  /// Optimistic-concurrency token for page and section edits.
+  version          Int       @default(1)
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  createdBy   User?        @relation("CmsPageCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  publishedBy User?        @relation("CmsPagePublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
+  sections    CmsSection[]
+
+  @@map("cms_page")
+}
+
+/// A DRAFT section of a page. `content` is validated by the Zod schema of its `type` (modules/cms/sections).
+model CmsSection {
+  id        String   @id @default(cuid(2))
+  pageId    String   @map("page_id")
+  /// Section type key, e.g. "hero", "rich_text", "highlights". CHECK: [a-z][a-z0-9_]{1,39}.
+  type      String   @db.VarChar(40)
+  sortOrder Int      @map("sort_order")
+  isVisible Boolean  @default(true) @map("is_visible")
+  content   Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  page CmsPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@index([pageId, sortOrder])
+  @@map("cms_section")
+}
+
+/// Public notices, news and events. Visible publicly only when PUBLISHED, publishAt ≤ now, not expired, not deleted.
+model CmsPost {
+  id            String      @id @default(cuid(2))
+  kind          CmsPostKind
+  /// Unique per kind among live posts (partial unique index).
+  slug          String      @db.VarChar(120)
+  title         String      @db.VarChar(150)
+  summary       String?     @db.VarChar(300)
+  /// Restricted text markup (P8-O1), never HTML; rendered to React elements.
+  body          String      @default("") @db.VarChar(20000)
+  status        CmsStatus   @default(DRAFT)
+  publishAt     DateTime?   @map("publish_at") @db.Timestamptz(3)
+  expiresAt     DateTime?   @map("expires_at") @db.Timestamptz(3)
+  /// EVENT only (CHECK): when and where.
+  eventStartsAt DateTime?   @map("event_starts_at") @db.Timestamptz(3)
+  eventEndsAt   DateTime?   @map("event_ends_at") @db.Timestamptz(3)
+  eventLocation String?     @map("event_location") @db.VarChar(150)
+  /// Optional PUBLIC image (upload purpose cms.image; owner ("CmsPost", id)).
+  coverFileId   String?     @unique @map("cover_file_id")
+  isPinned      Boolean     @default(false) @map("is_pinned")
+  createdById   String?     @map("created_by_id")
+  publishedById String?     @map("published_by_id")
+  publishedAt   DateTime?   @map("published_at") @db.Timestamptz(3)
+  version       Int         @default(1)
+  deletedAt     DateTime?   @map("deleted_at") @db.Timestamptz(3)
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  cover       StoredFile? @relation("CmsPostCover", fields: [coverFileId], references: [id], onDelete: Restrict)
+  createdBy   User?       @relation("CmsPostCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  publishedBy User?       @relation("CmsPostPublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
+
+  @@unique([kind, slug], map: "cms_post_live_slug_key", where: raw("deleted_at IS NULL"))
+  @@index([kind, status, publishAt])
+  @@index([kind, eventStartsAt])
+  @@map("cms_post")
+}
+
+/// A downloadable PUBLIC file (PDF) — prospectus, forms, fee schedule…
+model CmsDownload {
+  id            String    @id @default(cuid(2))
+  title         String    @db.VarChar(150)
+  description   String?   @db.VarChar(300)
+  category      String?   @db.VarChar(60)
+  /// PUBLIC file (upload purpose cms.download; owner ("CmsDownload", id)).
+  fileId        String    @unique @map("file_id")
+  status        CmsStatus @default(DRAFT)
+  publishAt     DateTime? @map("publish_at") @db.Timestamptz(3)
+  expiresAt     DateTime? @map("expires_at") @db.Timestamptz(3)
+  sortOrder     Int       @default(0) @map("sort_order")
+  createdById   String?   @map("created_by_id")
+  publishedById String?   @map("published_by_id")
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz(3)
+  version       Int       @default(1)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  file        StoredFile @relation("CmsDownloadFile", fields: [fileId], references: [id], onDelete: Restrict)
+  createdBy   User?      @relation("CmsDownloadCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  publishedBy User?      @relation("CmsDownloadPublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
+
+  @@index([status, sortOrder])
+  @@map("cms_download")
+}
+
+/// A photo album; its images are public only while the album is published.
+model CmsGalleryAlbum {
+  id            String    @id @default(cuid(2))
+  /// Unique among live albums (partial unique index).
+  slug          String    @db.VarChar(120)
+  title         String    @db.VarChar(150)
+  description   String?   @db.VarChar(300)
+  /// School-local date of the occasion (optional).
+  occasionOn    DateTime? @map("occasion_on") @db.Date
+  status        CmsStatus @default(DRAFT)
+  publishAt     DateTime? @map("publish_at") @db.Timestamptz(3)
+  createdById   String?   @map("created_by_id")
+  publishedById String?   @map("published_by_id")
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz(3)
+  version       Int       @default(1)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  createdBy   User?             @relation("CmsAlbumCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  publishedBy User?             @relation("CmsAlbumPublishedBy", fields: [publishedById], references: [id], onDelete: SetNull)
+  images      CmsGalleryImage[]
+
+  @@unique([slug], map: "cms_gallery_album_live_slug_key", where: raw("deleted_at IS NULL"))
+  @@index([status, publishAt])
+  @@map("cms_gallery_album")
+}
+
+model CmsGalleryImage {
+  id        String   @id @default(cuid(2))
+  albumId   String   @map("album_id")
+  /// PUBLIC WebP (upload purpose cms.image; owner ("CmsGalleryImage", id)).
+  fileId    String   @unique @map("file_id")
+  /// Required for screen readers (CHECK: not blank).
+  altText   String   @map("alt_text") @db.VarChar(200)
+  caption   String?  @db.VarChar(200)
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  album CmsGalleryAlbum @relation(fields: [albumId], references: [id], onDelete: Restrict)
+  file  StoredFile      @relation("CmsGalleryImageFile", fields: [fileId], references: [id], onDelete: Restrict)
+
+  @@index([albumId, sortOrder])
+  @@map("cms_gallery_image")
+}
+
+/// Header / footer navigation (two levels at most — service rule). Changes need cms.publish (P8-O7).
+model CmsMenuItem {
+  id           String          @id @default(cuid(2))
+  location     CmsMenuLocation
+  parentId     String?         @map("parent_id")
+  label        String          @db.VarChar(60)
+  /// Internal path ("/about") or https: / mailto: / tel: (CHECK).
+  href         String          @db.VarChar(500)
+  sortOrder    Int             @default(0) @map("sort_order")
+  isVisible    Boolean         @default(true) @map("is_visible")
+  openInNewTab Boolean         @default(false) @map("open_in_new_tab")
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  parent   CmsMenuItem?  @relation("CmsMenuTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children CmsMenuItem[] @relation("CmsMenuTree")
+
+  @@index([location, parentId, sortOrder])
+  @@map("cms_menu_item")
+}
+
+/// An admission enquiry from the public form. PERSONAL DATA: readable only with enquiry.read; never public, never
+/// exported without the matching permission; purged 12 months after closing (P8-O4).
+model AdmissionEnquiry {
+  id           String        @id @default(cuid(2))
+  guardianName String        @map("guardian_name") @db.VarChar(100)
+  phone        String        @db.VarChar(20)
+  email        String?       @db.VarChar(254)
+  childName    String        @map("child_name") @db.VarChar(100)
+  classSought  String        @map("class_sought") @db.VarChar(60)
+  message      String?       @db.VarChar(1000)
+  status       EnquiryStatus @default(NEW)
+  /// Internal note by the admission office (never shown publicly).
+  note         String?       @db.VarChar(1000)
+  handledById  String?       @map("handled_by_id")
+  handledAt    DateTime?     @map("handled_at") @db.Timestamptz(3)
+  /// Set when CLOSED (CHECK); the retention purge counts from here.
+  closedAt     DateTime?     @map("closed_at") @db.Timestamptz(3)
+  /// Keyed hash of the client IP (never the address) — abuse investigation only.
+  ipHash       String?       @map("ip_hash")
+  version      Int           @default(1)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  handledBy User? @relation("EnquiryHandledBy", fields: [handledById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([closedAt])
+  @@map("admission_enquiry")
 }

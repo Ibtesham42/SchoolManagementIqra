@@ -125,6 +125,10 @@ const ROWS: Row[] = [
   { route: "academic/homework/[id]/attachment", method: "GET", params: (s) => ({ id: s }) },
   { route: "academic/homework/[id]/attachment", method: "POST", params: () => ({ id: ID }), body: () => "file=x" },
   { route: "academic/marks/template", method: "POST", params: () => ({}), body: (s) => `marksSheetId=${s}` },
+  // Phase 8B-M2 website uploads: cms.edit gate (portal accounts refused) before the body is read.
+  { route: "cms/posts/[id]/cover", method: "POST", params: () => ({ id: ID }), body: () => "file=x" },
+  { route: "cms/downloads", method: "POST", params: () => ({}), body: () => "title=x" },
+  { route: "cms/albums/[id]/images", method: "POST", params: () => ({ id: ID }), body: () => "file=x" },
   { route: "admissions/[id]/documents/[docId]", method: "GET", params: (s) => ({ id: s, docId: ID }) },
   { route: "documents/preview", method: "GET", params: () => ({}) },
   { route: "employees/[id]/documents/[docId]", method: "GET", params: () => ({ id: ID, docId: ID }) },

@@ -61,6 +61,10 @@ ERP screens use **server actions** (not REST) that call the same services:
 
 | Screen | Actions (service → permission) |
 |---|---|
+| CMS uploads — plain form posts (Phase 8B-M3) | With `Accept: text/html` the three CMS upload routes answer `303` to a fixed ERP path built from the validated id (`/erp/website/posts/:id`, `/erp/website/gallery/:id`, `/erp/website/downloads`) with `?upload=<code>`; signed out → `/login` |
+| CMS uploads (Phase 8B-M2) | `POST /api/v1/cms/posts/:id/cover` (`setPostCover`), `POST /api/v1/cms/downloads` (`createDownload`), `POST /api/v1/cms/albums/:id/images` (`addAlbumImage`, `altText` required): same-origin, session, `cms.edit` (portal refused), `upload` rate limit, 10 MB cap, 2 concurrent per instance; images re-encoded to WebP; JSON answers with fixed CMS wording. Editing something already published also needs `cms.publish` |
+| `GET /api/v1/files/:id` for `cms.*` files (Phase 8B-M2) | Publication gate: anonymous visitors get the file only while its content is published (else 404); `cms.read` staff may preview drafts |
+| `/verify` (Phase 8A-M1, ADR-052) | `verifyAction` → `verifyPublicCode` (**public**, POST only; in-process limits per IP and per instance before the database, offline format check, 5-minute cache, DB bucket `verify:ip` 30 / h). Answer: kind, certificate type / serial / duplicate (ISSUED only), issue date, school name, status |
 | `/login`, `/forgot-password`, `/reset-password` | `login`, `requestPasswordReset`, `completePasswordReset` (public, rate limited) |
 | `/erp/change-password`, `/erp/account` | `changeOwnPassword` (self), `revokeUserSessions(self, keepCurrent)` |
 | `/erp/users`, `/erp/users/new`, `/erp/users/[id]` | `listUsers`/`getUser` → `user.read`; `createUser`, `updateUser`, `setUserActive`, `adminResetPassword`, `unlockUser`, `revokeUserSessions` → `user.manage` + policy |
@@ -132,7 +136,7 @@ Phase numbers follow docs/DEVELOPMENT_ROADMAP.md. Phase 1 auth/users/roles shipp
 | Enquiries | `POST /api/v1/public/enquiries` **public**, rate-limited | 8 |
 | Students & admissions | `/api/v1/students`, `/api/v1/admissions` | 2 |
 | Roll numbers | `/api/v1/sections/:id/roll-numbers/{preview,generate,finalize,correct}` | 2 |
-| Documents | `/api/v1/documents/{id-cards,certificates}`, `GET /verify/:code` **public** | 2 (ID cards) · 7 (certificates) |
+| Documents | `/api/v1/documents/{id-cards,certificates}`, `/verify` page **public** (server action, code never in the URL — ADR-052, built 8A-M1) | 2 (ID cards) · 7 (certificates) |
 | HR | `/api/v1/employees`, `/api/v1/leave-requests` | 3 |
 | Attendance | `/api/v1/attendance/{students,employees}` | 3 (staff) · 4 (students) |
 | Payroll | `/api/v1/payroll-runs`, `/api/v1/payroll-runs/:id/{prepare,approve,pay}` | 3 |

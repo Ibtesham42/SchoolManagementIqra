@@ -125,6 +125,15 @@ export const APP_TABLES_IN_FK_ORDER = [
   "event_duty", // → school_event, employee
   // Phase 7F (migration 20261215000300)
   "student_import_window", // → user
+  // Phase 8 (migration 20261216000000)
+  "cms_page", // → user
+  "cms_section", // → cms_page
+  "cms_post", // → stored_file, user
+  "cms_download", // → stored_file, user
+  "cms_gallery_album", // → user
+  "cms_gallery_image", // → cms_gallery_album, stored_file
+  "cms_menu_item", // → cms_menu_item (self)
+  "admission_enquiry", // → user
   "audit_log",
   "notification",
   "staff_alert_marker", // no FKs (alert keys only; KI-115)

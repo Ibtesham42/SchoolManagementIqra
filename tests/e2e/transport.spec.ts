@@ -9,7 +9,7 @@ import { connectVerified, e2eEnv } from "./global-setup";
  * transport charge on the fees "Extra charges" page at 360 / 768 / 1280 px — axe (serious / critical) clean and no
  * horizontal overflow at each width. Uses the ui-audit family's child and the transport fixture of
  * portal-fixture.enrollFixtureChild (route, stop, fare 500, one un-invoiced installment); everything written here is
- * removed by removePortalFixtures. Runs once (desktop-chrome project): it sets its own viewport widths.
+ * removed by global-teardown (this run's fixture students). Runs once (desktop-chrome project): it sets its own viewport widths.
  */
 test.skip(!process.env.E2E_DATABASE_URL, "PENDING: needs a seeded development/test database (E2E_DATABASE_URL)");
 

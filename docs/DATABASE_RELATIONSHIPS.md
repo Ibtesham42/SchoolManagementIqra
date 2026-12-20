@@ -94,6 +94,16 @@ AcademicSession 1─< SchoolEvent (RESTRICT) >─0..1 Employee (in charge, RESTR
 User 1─< StudentImportWindow (opened_by, RESTRICT) ; User ─< StudentImportWindow (closed_by, RESTRICT) — opener ≠ importer enforced in the service
 ```
 
+### Phase 8 public website CMS (applied to development and Test 2026-12-16; PHASE_8_MIGRATION_REVIEW.md)
+
+```
+CmsPage 1─< CmsSection (CASCADE; drafts) ; CmsPage.published = snapshot (the only public read)
+StoredFile 1─0..1 CmsPost.cover | CmsDownload.file | CmsGalleryImage.file (unique, RESTRICT; PUBLIC files)
+CmsGalleryAlbum 1─< CmsGalleryImage (RESTRICT)
+CmsMenuItem 1─< CmsMenuItem (parent, CASCADE; two levels — service rule)
+User ─< CmsPage / CmsPost / CmsDownload / CmsGalleryAlbum (created_by, published_by: SET NULL) ; User ─< AdmissionEnquiry (handled_by, SET NULL)
+```
+
 ## Rules
 
 1. **Student is session-independent; StudentEnrollment is per session.** Class/section/roll number always come from the enrollment for the session in question. Promotion = new enrollment in the next session (old one → PROMOTED). This keeps history intact.

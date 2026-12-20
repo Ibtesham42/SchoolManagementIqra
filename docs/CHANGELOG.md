@@ -4,7 +4,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Added (Phase 8 — public website; in progress on a feature branch; not released)
+- Website content screens for staff (in progress): pages and their sections, notices, news, events, downloads, photo albums and menus, all usable on a phone. Staff who can only edit prepare drafts; someone with publishing rights puts them on the website.
+- Website content management (in progress): public notices, news and events with display periods, downloadable PDFs, photo albums (photos resized and stripped of location data) and header / footer menus. Nothing appears on the site until someone with publishing rights publishes it, and draft files stay private.
+- Public document check at `/verify`: anyone can confirm that a certificate or school document is genuine by typing its verification code. The answer shows only the document type, certificate number, issue date and school — never the holder's details. Checks are rate limited and cached. Certificates now print the address of this page.
+
+### Security (Phase 8 security review, 2026-12-17; not released)
+- Public listing pages can no longer be made to query the database for every made-up page number: a page past the last real page is answered without a query, and post / album details have their own caches (review M-1).
+- The admission enquiry form has a school-wide ceiling of 200 enquiries a day across all servers, after the per-address limit (review L-1).
+- Very long lines of unmatched `[`, `*` or `**` in website text no longer slow the public pages (linear parsing; review L-3).
+
+### Changed (Phase 8 — e2e harness and website screens; not released)
+- Admission enquiries (8C-M3): visitors can send an enquiry from the admissions page without an account. Staff who handle admissions get an ERP inbox alert (no email) and follow up in the new Enquiries screen: status (new, contacted, closed, reopen), assignment and an internal note, all audited without personal data. Bot protection without CAPTCHA: hidden field, minimum fill time and rate limits. Automatic deletion of old closed enquiries is designed but not switched on.
+- Public website (8C-M2): `/notices`, `/news`, `/events` (upcoming first), `/gallery` and `/downloads` with their detail pages, 12 items per page. Only published content is shown; drafts, expired items and unknown addresses answer "not found". Before this, menu links to these pages led to a 404.
+- Public website (8C-M1): a shared layout with CMS menus, home (published content, or the school profile when nothing is published), and about, academics, admissions and contact pages from published content only. Contact map is a Google embed only (CSP `frame-src https://www.google.com`). New ERP screen `/erp/website/settings` for the map and social links.
+- The e2e teardown removes only the current run's rows, by exact id from a run ledger, in one transaction that rolls back on any doubt. Setup deletes nothing (owner rule after KI-125). Leftovers of earlier runs and shared IP rate-limit buckets are kept (KI-126).
+- Website screens: the result of publish / schedule / archive / take off is now shown after the change (`?done=<code>`). Before, it was lost when the button disappeared.
+
 ### Security
+- Public detail pages (8C-M2): lookups that miss the cache count against an in-process limit per server instance (300 a minute), so a flood of made-up addresses can't use up database compute.
 - Spreadsheet imports: updated the zip library used when reading Excel files (`unzipper` 0.12.5) to close a published file-write weakness (KI-119; the app never used the affected part). Excel template download and upload are now checked end to end by a browser test.
 
 ### Added (Phase 7F — imports, export audit, reports hub; in progress on a feature branch; not released)

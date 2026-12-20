@@ -5,6 +5,8 @@ import { NotFoundError } from "@/lib/errors";
 import { jsonError, privateFileResponse } from "@/lib/http/file-response";
 import { anonymousFileMisses } from "@/lib/http/public-file-guards";
 import { hitLocal, RULES } from "@/lib/rate-limit";
+import { hasPermission } from "@/lib/rbac/authorize";
+import { isPublishedCmsFile } from "@/modules/cms/cms.public";
 import { readStoredFile } from "@/modules/files/files.service";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +34,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   try {
     const file = await readStoredFile(ctx, id);
     if (!file.publiclyReadable) return privateFileResponse(file);
+    // Phase 8B-M2 publication gate: a website file (cms.*) is public only while the content using it is published.
+    // CMS staff (cms.read) may preview drafts; everyone else gets the same 404 as a missing file.
+    const cmsFile = file.purpose.startsWith("cms.");
+    if (cmsFile && !(ctx && !ctx.portal && hasPermission(ctx, "cms.read")) && !(await isPublishedCmsFile(id))) throw new NotFoundError("File not found.");
     const disposition = INLINE_TYPES.has(file.mimeType) ? "inline" : "attachment";
     const asciiName = file.originalName.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "");
     return new Response(new Uint8Array(file.bytes), {
@@ -42,7 +48,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         "X-Content-Type-Options": "nosniff",
         // Public files never change content under the same id (a new upload gets a new id).
         // Shared caches only for files anonymous visitors may read anyway (never PRIVATE or legacy).
-        "Cache-Control": "public, max-age=86400, immutable",
+        // Website files can be unpublished, so shared caches keep them briefly; a draft previewed by staff is never shared.
+        "Cache-Control": cmsFile ? (ctx ? "private, no-store" : "public, max-age=300") : "public, max-age=86400, immutable",
         ETag: `"${file.sha256.slice(0, 32)}"`,
       },
     });

@@ -3,7 +3,7 @@ import { expect, test, type Browser, type BrowserContextOptions, type Page } fro
 import AxeBuilder from "@axe-core/playwright";
 import { E2E_CLIENT_IPS } from "./e2e-clients";
 import { connectVerified, e2eEnv } from "./global-setup";
-import { applyPhase7Settings, P7_CHECKER, restorePhase7Settings, type Phase7Fixture } from "./phase7-fixture";
+import { applyPhase7Settings, restorePhase7Settings, type Phase7Fixture } from "./phase7-fixture";
 
 /**
  * Phase 7 closure — the 7B–7F journeys (PHASE_7_PLAN §13.2) on the Test branch, each acted at 360 px and its result
@@ -48,7 +48,7 @@ async function signIn(browser: Browser, who: Who) {
   const ctx = await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": E2E_CLIENT_IPS["ui-audit"] } });
   const page = await ctx.newPage();
   await page.goto("/login");
-  await page.getByLabel("Username").fill(who === "admin" ? creds().admin : P7_CHECKER);
+  await page.getByLabel("Username").fill(who === "admin" ? creds().admin : creds().phase7.checker);
   await page.getByLabel("Password", { exact: true }).fill(creds().password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL((u) => u.pathname.startsWith("/erp"));

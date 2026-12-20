@@ -129,8 +129,9 @@ function downloadRoutes(): string[] {
 describe("export gate audit (7F-M4)", () => {
   it("every route that sends a file is an audited export or a listed single-record / template download", () => {
     const known = new Set([...EXPORTS.map((e) => e.route), ...Object.keys(NON_EXPORT_DOWNLOADS)]);
-    expect(downloadRoutes().filter((r) => !known.has(r))).toEqual([]);
-    expect(Object.keys(NON_EXPORT_DOWNLOADS).filter((r) => !downloadRoutes().includes(r))).toEqual([]);
+    const onDisk = downloadRoutes(); // walk the API tree once (it was re-walked per listed route: ~29 full reads, slow under load)
+    expect(onDisk.filter((r) => !known.has(r))).toEqual([]);
+    expect(Object.keys(NON_EXPORT_DOWNLOADS).filter((r) => !onDisk.includes(r))).toEqual([]);
   });
 
   it("every export route on disk has an audit row (and every row a route)", () => {

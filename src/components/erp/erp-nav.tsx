@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { Award, Bus, FileBadge, FileBarChart, Package, CalendarCheck, CalendarDays, ClipboardList, GraduationCap, IdCard, IndianRupee, KeyRound, LayoutDashboard, ListOrdered, Megaphone, Menu, Settings, ShieldCheck, UserRoundCog, Users, Wallet, type LucideIcon, Library } from "lucide-react";
+import { Award, Bus, FileBadge, FileBarChart, Package, CalendarCheck, CalendarDays, ClipboardList, GraduationCap, IdCard, IndianRupee, KeyRound, LayoutDashboard, ListOrdered, Megaphone, Menu, Globe, MessageSquareText, Settings, ShieldCheck, UserRoundCog, Users, Wallet, type LucideIcon, Library } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -37,6 +37,8 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   inventory: Package,
   schooldocs: FileBadge,
   events: CalendarCheck,
+  website: Globe,
+  enquiries: MessageSquareText,
   reports: FileBarChart,
 };
 

@@ -27,7 +27,7 @@ import type {
   PortalPaymentSettingsInput,
   SchoolProfileInput,
 } from "./settings.schemas";
-import { portalSettingsSchema, readLibrarySettings, readPortalSettings, readTransportSettings, transportSettingsSchema, type LibrarySettings, type TransportSettings, type TransportSettingsFormInput } from "./settings.schemas";
+import { portalSettingsSchema, readLibrarySettings, readPortalSettings, readTransportSettings, readWebsiteSettings, transportSettingsSchema, websiteSettingsSchema, type LibrarySettings, type TransportSettings, type TransportSettingsFormInput, type WebsiteSettings } from "./settings.schemas";
 import {
   assertCanBeCurrent,
   assertEditable,
@@ -860,6 +860,38 @@ export async function updateLibrarySettings(ctx: AuthContext, next: LibrarySetti
     await tx.schoolSetting.update({ where: { id: SETTINGS_ID }, data: { features: { ...features, library: next } as Prisma.InputJsonValue } });
     await audit(tx, actorOf(ctx), { action: "settings.library_update", entityType: "SchoolSetting", entityId: SETTINGS_ID, before, after: next });
   });
+}
+
+// ───────────────────────────── Phase 8C-M1: website block (features.website) ─────────────────────────────
+
+/** Who may change `features.website` (map, social links): `cms.publish` — it changes the live site at once, like menus (P8-O7). Never a portal account. */
+export function canEditWebsiteSettings(ctx: AuthContext): boolean {
+  return !ctx.portal && hasPermission(ctx, "cms.publish");
+}
+
+/** The website block for the ERP screen (`cms.read`). Not sensitive. */
+export async function getWebsiteSettingsForEdit(ctx: AuthContext): Promise<WebsiteSettings> {
+  if (ctx.portal) throw new ForbiddenError();
+  authorize(ctx, "cms.read");
+  const row = await prisma.schoolSetting.findUnique({ where: { id: SETTINGS_ID }, select: { features: true } });
+  return readWebsiteSettings(row?.features);
+}
+
+/** Saves `features.website` (other keys kept), re-validated here, audited before / after; the public cache is cleared after commit. */
+export async function updateWebsiteSettings(ctx: AuthContext, input: WebsiteSettings) {
+  if (!canEditWebsiteSettings(ctx)) throw new ForbiddenError();
+  const next = websiteSettingsSchema.parse(input);
+  await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM school_setting WHERE id = ${SETTINGS_ID} FOR UPDATE`;
+    if (locked.length === 0) throw new ConflictError("Save the school profile before changing website settings.");
+    const row = await tx.schoolSetting.findUniqueOrThrow({ where: { id: SETTINGS_ID }, select: { features: true } });
+    const features = row.features && typeof row.features === "object" && !Array.isArray(row.features) ? (row.features as Record<string, unknown>) : {};
+    const before = readWebsiteSettings(features);
+    if (jsonEqual(before, next)) return;
+    await tx.schoolSetting.update({ where: { id: SETTINGS_ID }, data: { features: { ...features, website: next } as Prisma.InputJsonValue } });
+    await audit(tx, actorOf(ctx), { action: "settings.website_update", entityType: "SchoolSetting", entityId: SETTINGS_ID, before, after: next });
+  });
+  invalidateSchoolProfileCache();
 }
 
 // ───────────────────────────── Phase 7C: certificate formats (idFormats.cert*) + features.certificates ─────────────────────────────

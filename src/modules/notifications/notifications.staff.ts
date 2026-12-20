@@ -15,7 +15,7 @@ import { MAX_PER_CALL } from "./notifications.service";
  *   ALL (a user who lost `transport.read` stops seeing transport alerts at the next request).
  * In-app only (no email / SMS). Bodies carry no sensitive data (no licence or document numbers).
  */
-export type StaffNotificationType = "transport.document_expiry" | "transport.licence_expiry" | "library.overdue" | "inventory.low_stock" | "inventory.maintenance_due" | "schooldoc.expiry" | "event.duty";
+export type StaffNotificationType = "transport.document_expiry" | "transport.licence_expiry" | "library.overdue" | "inventory.low_stock" | "inventory.maintenance_due" | "schooldoc.expiry" | "event.duty" | "enquiry.new";
 
 export interface StaffNotificationDraft {
   userId: string;
@@ -37,6 +37,8 @@ export const STAFF_KEY_PERMISSION: Readonly<Record<string, PermissionKey>> = {
   assetmaint: "inventory.manage",
   // Phase 7E-M2: the daily school-documents expiry summary (counts only; confidential rows need manage to open).
   schooldoc: "schooldoc.manage",
+  // Phase 8C-M3 (P8-O5): one row per new admission enquiry (`enquiry:<id>`), for the people who follow enquiries up.
+  enquiry: "enquiry.manage",
 };
 
 /**

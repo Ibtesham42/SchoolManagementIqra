@@ -22,6 +22,8 @@ export type NavIcon =
   | "inventory"
   | "schooldocs"
   | "events"
+  | "website"
+  | "enquiries"
   | "reports";
 
 export interface NavItem {
@@ -129,6 +131,10 @@ export const NAV_ITEMS: NavItem[] = [
     anyOf: ["admission.read", "certificate.prepare", "certificate.issue", "employee.read", "attendance.employee.read", "payroll.prepare", "fee.report", "payroll.read", "transport.read", "transport.manage", "transport.assign", "library.read", "library.issue", "library.manage", "inventory.read", "inventory.manage", "inventory.approve", "schooldoc.read"],
   },
   { href: "/erp/notices", label: "Notices", icon: "notices", anyOf: ["notice.read", "notice.manage"] },
+  // Phase 8B-M3: the public website's content (pages, notices / news / events, downloads, gallery, menus). Staff only.
+  { href: "/erp/website", label: "Website", icon: "website", anyOf: ["cms.read"] },
+  // Phase 8C-M3: admission enquiries from the public website (personal data; the service also requires ALL scope).
+  { href: "/erp/enquiries", label: "Enquiries", icon: "enquiries", anyOf: ["enquiry.read"] },
   { href: "/erp/users", label: "Users", icon: "users", anyOf: ["user.read"] },
   { href: "/erp/roles", label: "Roles", icon: "roles", anyOf: ["role.manage"] },
   {

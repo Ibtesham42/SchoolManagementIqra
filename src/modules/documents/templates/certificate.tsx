@@ -6,7 +6,8 @@ import { KeyValueRows, LetterheadPage, SignatureLine, styles } from "./letterhea
 /**
  * Bonafide / character / transfer certificates (Phase 7C, O24): fixed neutral wording, rendered only from the frozen
  * SNAPSHOT, so later record edits never change a printed certificate. The verification code is printed but is not part
- * of the snapshot (only its HMAC is stored). No verify URL until the public page ships (Phase 8, D5). WinAnsi only (KI-051).
+ * of the snapshot (only its HMAC is stored). `verifyAt` (Phase 8A-M1, ADR-052): the public check page's address, printed as
+ * plain text and never with the code in it. WinAnsi only (KI-051).
  */
 const stamp = { fontFamily: "Helvetica-Bold", fontSize: 12, textAlign: "center" as const, borderWidth: 1.5, paddingVertical: 4, marginBottom: 10, letterSpacing: 2 };
 const para = { ...styles.paragraph, marginBottom: 8 };
@@ -78,12 +79,15 @@ export function CertificateDocument({
   branding,
   snapshot,
   verificationCode,
+  verifyAt,
   duplicate,
   generatedAt,
 }: {
   branding: SchoolBranding;
   snapshot: CertificateSnapshot;
   verificationCode: string;
+  /** e.g. "school.example.org/verify"; omitted: the office-only wording. */
+  verifyAt?: string;
   duplicate: boolean;
   generatedAt: Date;
 }) {
@@ -104,7 +108,9 @@ export function CertificateDocument({
           <SignatureLine label="Principal" />
         </View>
         <Text style={{ ...styles.paragraph, fontSize: 8.5, marginTop: 14 }}>
-          Verification code: {verificationCode}. The school office can confirm this certificate with this code.
+          {verifyAt
+            ? `Verification code: ${verificationCode}. Check it at ${verifyAt} or ask the school office.`
+            : `Verification code: ${verificationCode}. The school office can confirm this certificate with this code.`}
         </Text>
       </LetterheadPage>
     </Document>

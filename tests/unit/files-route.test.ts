@@ -17,8 +17,11 @@ vi.mock("@/modules/files/files.service", () => ({
   },
 }));
 let signedIn = false; // whether the request carries a session cookie (and a valid session)
+let permissions = new Set<string>();
+let cmsPublished = false; // the Phase 8B-M2 publication gate's answer
+vi.mock("@/modules/cms/cms.public", () => ({ isPublishedCmsFile: async () => cmsPublished }));
 vi.mock("@/lib/auth/context", () => ({
-  getAuthContext: async () => (signedIn ? { userId: "u1" } : null),
+  getAuthContext: async () => (signedIn ? { userId: "u1", isSuperAdmin: false, mustChangePassword: false, permissions } : null),
   clientIpHash: async () => "iphash-test",
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => (signedIn ? { value: "session-token" } : undefined) }) }));
@@ -34,12 +37,15 @@ const file = (over: Record<string, unknown>) => ({
   visibility: "PRIVATE",
   sha256: "a".repeat(64),
   publiclyReadable: false,
+  purpose: "document.pdf",
   ...over,
 });
 
 beforeEach(() => {
   calls = 0;
   signedIn = false;
+  permissions = new Set();
+  cmsPublished = false;
   resetLocalLimiterForTests();
   anonymousFileMisses.clear();
 });
@@ -115,6 +121,29 @@ describe("GET /api/v1/files/:id", () => {
     expect(res.status).toBe(429);
     expect(res.headers.get("retry-after")).toBe("60");
     expect(calls).toBe(before);
+  });
+  it("8B-M2 gate: an unpublished website file is 404 for visitors (remembered like a miss), even with a valid id", async () => {
+    resolves(file({ mimeType: "image/webp", visibility: "PUBLIC", publiclyReadable: true, purpose: "cms.image" }));
+    const res = await call("cmsdraftimg01");
+    expect(res.status).toBe(404);
+    expect(await res.text()).not.toMatch(/draft|cms|publish/i);
+    expect(anonymousFileMisses.has("cmsdraftimg01")).toBe(true);
+  });
+  it("8B-M2 gate: a published website file is public, cached briefly (it can be unpublished)", async () => {
+    cmsPublished = true;
+    resolves(file({ mimeType: "application/pdf", originalName: "prospectus.pdf", visibility: "PUBLIC", publiclyReadable: true, purpose: "cms.download" }));
+    const res = await call("cmspubpdf0001");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("public, max-age=300");
+  });
+  it("8B-M2 gate: CMS staff (cms.read) preview drafts, never shared-cached; other signed-in users get 404", async () => {
+    resolves(file({ mimeType: "image/webp", visibility: "PUBLIC", publiclyReadable: true, purpose: "cms.image" }));
+    signedIn = true;
+    expect((await call("cmsdraftimg02")).status).toBe(404);
+    permissions = new Set(["cms.read"]);
+    const res = await call("cmsdraftimg02");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
   });
   it("malformed ids are 404 without counting or calling the service", async () => {
     expect((await call("bad..id")).status).toBe(404);

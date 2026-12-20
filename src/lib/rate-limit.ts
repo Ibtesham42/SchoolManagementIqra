@@ -61,6 +61,24 @@ export const RULES = {
   portalSlips: { name: "portal-slips", limit: 30, windowSeconds: 10 * 60 },
   // Public file route (S-04), per client IP — IN-PROCESS only (hitLocal): it must not touch the database.
   filesPerIp: { name: "files:ip", limit: 120, windowSeconds: 60 },
+  // Phase 8A-M1 (ADR-052) — public /verify. In-process per IP BEFORE any database work (hitLocal), plus an in-process
+  // ceiling per server instance so a spread-out flood can't spend Neon compute; then the DB bucket per IP for lookups
+  // that miss the cache (survives restarts, shared by instances).
+  verifyPerIpLocal: { name: "verify:ip-local", limit: 20, windowSeconds: 10 * 60 },
+  verifyInstanceLocal: { name: "verify:instance", limit: 300, windowSeconds: 60 },
+  verifyPerIp: { name: "verify:ip", limit: 30, windowSeconds: 60 * 60 },
+  // Phase 8B-M2: creating CMS posts, downloads and albums, per signed-in user (uploads also count under `upload`).
+  cmsWrite: { name: "cms-write", limit: 120, windowSeconds: 60 * 60 },
+  // Phase 8C-M2: public post / album detail pages. Lookups that miss the cache (e.g. random slugs) count against an
+  // IN-PROCESS ceiling per server instance (hitLocal), so a flood of made-up URLs can't spend Neon compute.
+  cmsDetailInstanceLocal: { name: "cms-detail:instance", limit: 300, windowSeconds: 60 },
+  // Phase 8C-M3 (P8-O9): the public admission enquiry form. In-process per IP and per instance BEFORE any database
+  // work (hitLocal), then `publicForm` (DB bucket, 5 an hour per IP) just before the enquiry is stored.
+  enquiryPerIpLocal: { name: "enquiry:ip-local", limit: 10, windowSeconds: 60 * 60 },
+  enquiryInstanceLocal: { name: "enquiry:instance", limit: 60, windowSeconds: 60 },
+  // 8C security review L-1: a school-wide daily ceiling (DB bucket, all instances), checked after the per-IP bucket, so
+  // rotating addresses can't fill the 0.5 GB free-tier database or bury the inbox. Over it → "try again later".
+  enquiryGlobalDaily: { name: "enquiry:all", limit: 200, windowSeconds: 24 * 60 * 60 },
 } satisfies Record<string, RateLimitRule>;
 
 const memory = new Map<string, { count: number; expiresAt: number }>();

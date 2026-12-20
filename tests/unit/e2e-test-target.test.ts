@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { assertRunIdentity, E2E_TEST_TARGET, resolveRunTarget, resolveSeedTarget, TargetGuardError } from "@/lib/db-target-guard";
 import { bucketKey, RULES, subjectPrefix } from "@/lib/rate-limit";
 import { hashIdentifier, hashIdentifierWith } from "@/lib/crypto";
-import { E2E_CLIENT_IPS, E2E_USERS_WHERE, e2eRateLimitMarkers, FIXTURE_ID_RE } from "../e2e/e2e-clients";
+import { E2E_CLIENT_IPS, e2eSubjectMarkers, FIXTURE_ID_RE } from "../e2e/e2e-clients";
 
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 
@@ -73,22 +73,29 @@ describe("e2e rate-limit cleanup touches only the e2e clients' buckets", () => {
   afterAll(() => {
     process.env.SESSION_SECRET = saved;
   });
-  // Same matching as ONLY_E2E_BUCKETS_SQL: a marker between colons.
+  // Same matching as ONLY_MARKED_BUCKETS_SQL: a marker between colons.
   const matches = (key: string, markers: string[]) => markers.some((m) => key.includes(`:${m}:`));
 
-  it("matches per-IP and per-(username, IP) buckets of the e2e IPs, and buckets of e2e users", () => {
-    const markers = e2eRateLimitMarkers(KEY, ["e2e-admin-pixel-7", "e2e0123abcd"]);
+  it("matches only buckets whose subject is one of the run's accounts (id or username), in any window", () => {
+    const markers = e2eSubjectMarkers(KEY, ["e2e-1a2b3c4d-admin-pixel-7", "e2e1a2b3c4d0123456789ab"]);
+    expect(matches(bucketKey(RULES.loginFailuresPerUser, "e2e-1a2b3c4d-admin-pixel-7", 1_000), markers)).toBe(true);
+    expect(matches(bucketKey(RULES.export, "e2e1a2b3c4d0123456789ab", 1_000), markers)).toBe(true);
+    expect(matches(bucketKey(RULES.export, "e2e1a2b3c4d0123456789ab", 9_999), markers)).toBe(true);
+    expect(subjectPrefix(RULES.export, "e2e1a2b3c4d0123456789ab").endsWith(":")).toBe(true);
+  });
+
+  it("owner rule 2026-12-16: never matches buckets of the shared e2e client IPs or of another run's accounts", () => {
+    const markers = e2eSubjectMarkers(KEY, ["e2e-1a2b3c4d-admin-pixel-7"]);
     const ipHash = hashIdentifier(E2E_CLIENT_IPS["pixel-7"]); // what clientIpHash() produces
-    expect(matches(bucketKey(RULES.loginPerIp, ipHash, 1_000), markers)).toBe(true);
-    expect(matches(bucketKey(RULES.activationPerIp, ipHash, 1_000), markers)).toBe(true);
-    expect(matches(bucketKey(RULES.loginPerUserIp, "someone-typed-this", 1_000, ipHash), markers)).toBe(true);
-    expect(matches(bucketKey(RULES.loginFailuresPerUser, "e2e-admin-pixel-7", 1_000), markers)).toBe(true);
-    expect(matches(bucketKey(RULES.export, "e2e0123abcd", 1_000), markers)).toBe(true);
-    expect(subjectPrefix(RULES.export, "e2e0123abcd").endsWith(":")).toBe(true);
+    expect(matches(bucketKey(RULES.loginPerIp, ipHash, 1_000), markers)).toBe(false);
+    expect(matches(bucketKey(RULES.loginPerUserIp, "e2e-1a2b3c4d-admin-pixel-7", 1_000, ipHash), markers)).toBe(true); // the run's own username
+    expect(matches(bucketKey(RULES.loginPerUserIp, "someone-typed-this", 1_000, ipHash), markers)).toBe(false);
+    expect(matches(bucketKey(RULES.loginFailuresPerUser, "e2e-99999999-admin-pixel-7", 1_000), markers)).toBe(false); // an earlier run
+    expect(matches(bucketKey(RULES.loginFailuresPerUser, "e2e-admin-pixel-7", 1_000), markers)).toBe(false); // pre-ledger naming
   });
 
   it("never matches a real client's or a real user's buckets", () => {
-    const markers = e2eRateLimitMarkers(KEY, ["e2e-admin-pixel-7"]);
+    const markers = e2eSubjectMarkers(KEY, ["e2e-1a2b3c4d-admin-pixel-7"]);
     const realIp = hashIdentifier("203.0.113.7");
     expect(matches(bucketKey(RULES.loginPerIp, realIp, 1_000), markers)).toBe(false);
     expect(matches(bucketKey(RULES.loginPerUserIp, "principal", 1_000, realIp), markers)).toBe(false);
@@ -117,7 +124,6 @@ describe("review 2026-12-06 fixes", () => {
     expect(re.test("k0ah1u51i8r2f1w34djxcngn")).toBe(false); // a real role id seen on Test (cuid2, 24 chars)
     expect(re.test(`e2e${"ab12".repeat(5)}x`)).toBe(false); // 24 characters, the cuid2 length
     expect(re.test("e2eabcdefghijklmnopqrstu")).toBe(false); // a cuid2 that happens to start with "e2e"
-    expect(E2E_USERS_WHERE).toMatch(/username LIKE 'e2e-%' AND \(id ~ \$1 OR id IN \(SELECT entity_id FROM audit_log/);
   });
 
   it("I4: hashIdentifierWith refuses an empty secret", () => {

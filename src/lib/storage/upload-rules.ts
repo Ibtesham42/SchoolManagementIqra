@@ -171,6 +171,27 @@ export const UPLOAD_RULES = {
     ownerType: "TransportCrew",
     description: "Driving licence scan (PDF, JPEG or PNG, up to 10 MB)",
   },
+  // Phase 8B-M2 (PHASE_8_PLAN §2.3): website images — gallery photos, post covers, page banners. Stored only after
+  // processCmsImage re-encoded them (WebP, ≤ 1600 px, no metadata), so the stored bytes are always WebP ≤ 2 MB. PUBLIC,
+  // but the file route serves a cms.* file to anonymous visitors only while the content using it is published
+  // (cms.public isPublishedCmsFile). Owner = the record that uses it (CmsPost, CmsGalleryImage or CmsPage).
+  "cms.image": {
+    allowed: ["image/webp"],
+    maxBytes: PHOTO_STORED_MAX_BYTES,
+    visibility: "PUBLIC",
+    uploadPermission: "cms.edit",
+    ownerType: "CmsImage",
+    description: "Website image (JPEG, PNG or WebP; saved as WebP)",
+  },
+  // Phase 8B-M2: downloadable PDFs on the public site (prospectus, forms…). PUBLIC with the same publication gate.
+  "cms.download": {
+    allowed: ["application/pdf"],
+    maxBytes: DOCUMENT_MAX_BYTES,
+    visibility: "PUBLIC",
+    uploadPermission: "cms.edit",
+    ownerType: "CmsDownload",
+    description: "Website download (PDF, up to 10 MB)",
+  },
 } as const satisfies Record<string, UploadRule>;
 
 /** Purposes recorded for files that predate purposes (migration 20261109000000): Super Admin only. */

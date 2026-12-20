@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { DEFAULT_SCHOOL_TIMEZONE } from "@/lib/format";
-import { readPortalSettings, type PortalSettings } from "./settings.schemas";
+import { readPortalSettings, readWebsiteSettings, type PortalSettings, type WebsiteSettings } from "./settings.schemas";
 
 /**
  * Public, non-sensitive school identity for page chrome, PDFs and date formatting.
@@ -45,7 +45,7 @@ export const FALLBACK_PROFILE: PublicSchoolProfile = {
 const TTL_MS = 5 * 60_000;
 const FAILURE_TTL_MS = 30_000;
 /** `portal`: the parsed features.portal block (Phase 6A-M2) — kept out of PublicSchoolProfile, read via getPortalSettings. */
-let cached: { value: PublicSchoolProfile; portal: PortalSettings; until: number } | null = null;
+let cached: { value: PublicSchoolProfile; portal: PortalSettings; site: WebsiteSettings; until: number } | null = null;
 
 export async function getSchoolProfilePublic(now = Date.now()): Promise<PublicSchoolProfile> {
   if (cached && cached.until > now) return cached.value;
@@ -59,9 +59,9 @@ export async function getSchoolProfilePublic(now = Date.now()): Promise<PublicSc
       const { features: _features, ...profile } = s;
       value = { ...profile, address: (s.address as PublicSchoolProfile["address"]) ?? null, timezone: s.timezone || DEFAULT_SCHOOL_TIMEZONE };
     }
-    cached = { value, portal: readPortalSettings(s?.features), until: now + TTL_MS };
+    cached = { value, portal: readPortalSettings(s?.features), site: readWebsiteSettings(s?.features), until: now + TTL_MS };
   } catch {
-    cached = { value: cached?.value ?? FALLBACK_PROFILE, portal: cached?.portal ?? readPortalSettings(null), until: now + FAILURE_TTL_MS };
+    cached = { value: cached?.value ?? FALLBACK_PROFILE, portal: cached?.portal ?? readPortalSettings(null), site: cached?.site ?? readWebsiteSettings(null), until: now + FAILURE_TTL_MS };
   }
   return cached.value;
 }
@@ -73,6 +73,12 @@ export async function getSchoolProfilePublic(now = Date.now()): Promise<PublicSc
 export async function getPortalSettings(now = Date.now()): Promise<PortalSettings> {
   await getSchoolProfilePublic(now);
   return cached?.portal ?? readPortalSettings(null);
+}
+
+/** Phase 8C-M1: the public site's map and social links (features.website), from the same 5-minute cache. */
+export async function getWebsiteSettingsPublic(now = Date.now()): Promise<WebsiteSettings> {
+  await getSchoolProfilePublic(now);
+  return cached?.site ?? readWebsiteSettings(null);
 }
 
 export async function getSchoolName(now = Date.now()): Promise<string> {

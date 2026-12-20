@@ -80,6 +80,19 @@ export const SCHOOLDOC_UPLOAD_MESSAGES: Record<UploadCode, string> = {
   closed: "That document was already replaced or archived. Reload the page and try again.",
 };
 
+/** Phase 8B-M2 website images and downloads — CMS wording, never text from the URL. */
+export const CMS_UPLOAD_MESSAGES: Record<UploadCode, string> = {
+  ...UPLOAD_MESSAGES,
+  ok: "Saved.",
+  too_large: "The file is too large. The limit is 10 MB.",
+  bad_type: "This file type isn't accepted. Images: JPEG, PNG or WebP. Downloads: PDF.",
+  invalid: "The upload couldn't be accepted. Check the fields (photos need a description) and the file, then try again.",
+  photo_failed: "The image couldn't be processed, so it was not saved. Use a clear JPEG, PNG or WebP image.",
+  forbidden: "You don't have permission to change this website content, or the request didn't come from this site.",
+  not_found: "That item wasn't found.",
+  closed: "This item was changed by someone else. Reload the page and try again.",
+};
+
 export function isUploadCode(v: unknown): v is UploadCode {
   return typeof v === "string" && Object.hasOwn(UPLOAD_MESSAGES, v);
 }

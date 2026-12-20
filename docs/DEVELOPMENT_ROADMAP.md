@@ -119,7 +119,7 @@
 - **Dependencies:** Phases 2, 3, 5.
 - **Tests:** stock invariants under concurrency, route capacity, certificate serials, export redaction.
 
-## 10. Phase 8 — Public School Website and CMS · **Pending**
+## 10. Phase 8 — Public School Website and CMS · **In Progress** (PHASE_8_PLAN.md, drafted 2026-12-16 on `feat/phase8-public-cms`; decisions P8-O1–O10 await the owner. **8A-M1 `/verify` built** — unit, integration and e2e green on Test; CMS migration applied to development and Test 2026-12-16; CMS page services green on Test)
 - **Objectives:** a CMS-driven, fast, accessible public website.
 - **Features:** homepage sections & ordering, about, academics, admissions info & enquiry form, notices, gallery, events, contact & map, downloads, menu management, publish workflow; **public document verification `/verify`** (moved from Phase 2 / Phase 7C-M4 by owner decision D5, 2026-12-06 — design in PHASE_7_PLAN.md "Public verification", ADR-052; closes KI-037).
 - **Dependencies:** Phase 1; public media storage (Cloudinary Free or local). `/verify` needs the documents that carry verification codes (Phase 2 letters; Phase 7 certificates — 7C) and the public-site rate-limit and caching layer built here.

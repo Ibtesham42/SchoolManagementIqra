@@ -201,20 +201,29 @@ export function matchVerificationRow<T extends { verificationCodeHash: string; v
 }
 
 /**
- * Public, unauthenticated verification. Malformed codes are rejected without touching the database.
- * The public route that calls this must add rate limiting and caching (not built yet — KI-037).
+ * Unauthenticated verification answer (type, date, issuer, status). Malformed codes are rejected without touching the
+ * database. The public /verify page goes through `modules/verification` (rate limit before the database, cache,
+ * certificate facts — ADR-052); call that, not this, from any public entry point.
  */
 export async function verifyDocument(code: string): Promise<PublicVerification> {
   const normalized = normalizeVerificationCode(code);
   if (!normalized) return { status: "not_found" };
-  // One indexed lookup covering every configured key version (current + rotated-out keys).
+  const row = await findDocumentByVerificationCode(normalized);
+  const profile = await getSchoolProfilePublic();
+  return toPublicVerification(row, profile.name, profile.timezone);
+}
+
+/**
+ * Phase 8A-M1: the registry row a NORMALIZED code matches (one indexed lookup over every configured key version), or
+ * null. Server-side only — the id lets the verification service add certificate facts; it is never sent to a client.
+ */
+export async function findDocumentByVerificationCode(normalized: string): Promise<{ id: string; type: GeneratedDocumentKind; generatedAt: Date; revokedAt: Date | null } | null> {
   const candidates = verificationHashCandidates(normalized);
   const rows = await prisma.generatedDocument.findMany({
     where: { verificationCodeHash: { in: candidates.map((c) => c.hash) } },
-    select: { type: true, generatedAt: true, revokedAt: true, verificationCodeHash: true, verificationKeyVersion: true },
+    select: { id: true, type: true, generatedAt: true, revokedAt: true, verificationCodeHash: true, verificationKeyVersion: true },
     take: candidates.length,
   });
   const row = matchVerificationRow(rows, candidates);
-  const profile = await getSchoolProfilePublic();
-  return toPublicVerification(row, profile.name, profile.timezone);
+  return row ? { id: row.id, type: row.type, generatedAt: row.generatedAt, revokedAt: row.revokedAt } : null;
 }

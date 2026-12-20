@@ -78,3 +78,36 @@ export async function stripDocumentImageMetadata(input: Uint8Array, format: "ima
     throw new ValidationError("This image couldn't be processed. Use a clear JPEG or PNG, or a PDF.", [{ path: "file", message: "Unreadable or too large image." }]);
   }
 }
+
+/** Phase 8B-M2: longest side of a website image after processing. */
+export const CMS_IMAGE_MAX_SIDE = 1600;
+
+/**
+ * Phase 8B-M2 (PHASE_8_PLAN §2.3) — a website image (gallery, post cover, page banner) is decoded and re-encoded as
+ * WebP: orientation applied, at most 1600 px on the longest side (never enlarged), ALL metadata dropped (EXIF incl. GPS
+ * of a phone photo, XMP, comments, appended data). Input JPEG, PNG or WebP only. Fails closed: nothing is stored if the
+ * image can't be decoded.
+ */
+export async function processCmsImage(input: Uint8Array): Promise<ProcessedImage> {
+  const sharp = await loadSharp();
+  try {
+    const image = sharp(input, { limitInputPixels: PHOTO_MAX_INPUT_PIXELS, failOn: "error", sequentialRead: true });
+    const meta = await image.metadata();
+    if (meta.format !== "jpeg" && meta.format !== "png" && meta.format !== "webp") throw new Error("unsupported format");
+    const { data, info } = await image
+      .rotate()
+      .resize(CMS_IMAGE_MAX_SIDE, CMS_IMAGE_MAX_SIDE, { fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 80, effort: 4 })
+      .toBuffer({ resolveWithObject: true });
+    return { bytes: data, width: info.width, height: info.height, mimeType: "image/webp" };
+  } catch {
+    throw new ValidationError("This image couldn't be processed. Use a clear JPEG, PNG or WebP image.", [{ path: "file", message: "Unreadable or too large image." }]);
+  }
+}
+
+export interface ProcessedImage {
+  bytes: Buffer;
+  width: number;
+  height: number;
+  mimeType: "image/webp";
+}
