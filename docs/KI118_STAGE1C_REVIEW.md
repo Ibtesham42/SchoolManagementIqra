@@ -1,12 +1,18 @@
 # KI-118 Stage 1c — owner review of the deletion manifest
 
-**Status:** FOR OWNER REVIEW — **manifest v3** (§0a). Attempt 1 with v2 stopped safely (§0). **Nothing has been deleted.** Sections 1–8 below describe v2; every rule in them applies to v3 unchanged, and §0a lists the only differences.
+**Status:** **DONE** — attempt 2 with manifest v3 removed exactly 1,407 rows on Test (§0b). Attempt 1 with v2 stopped safely (§0). Sections 1–8 below describe v2; every rule in them applies to v3 unchanged, and §0a lists the only differences.
 
 ## 0. Attempt 1 result (2026-12-22, owner-approved run)
 - Ran the executor on the Test branch (S-05 verified) with the manifest below (SHA-256 matched). After ~9 minutes the database refused one delete: `update or delete on table "student_enrollment" violates RESTRICT setting of foreign key constraint "fee_invoice_student_id_academic_session_id_fkey" on table "fee_invoice"`. The error aborted the single transaction, so **every change was rolled back** (including the receipt-trigger switch). Exit code 1. Not yet independently re-read (no database access was approved for that); the next read-only dry run will confirm the 44 sessions are still present.
 - **Cause:** five foreign keys reference `student_enrollment` by `(student_id, academic_session_id)` instead of its `id` (fee_invoice, student_fee_charge, student_concession, student_transport, certificate — all ON DELETE RESTRICT). The planner and both outside-reference checks followed only keys onto `id`, so at least one invoice linked that way was neither planned nor reported. Because all five are RESTRICT, the gap could only ever make the delete fail, never change rows silently.
 - **Fix (offline, 2026-12-22):** the planner now follows those keys (joined on every column pair; only rows created after the run started), proves ownership through the same join, and one shared `outsideReferences()` checks EVERY foreign key on all its columns, used by both the dry run and Stage 1c. Offline proof: 4 new PGlite tests (`integration-run-closure`), including an exact reproduction; unit 172 files / 4,098 tests ✔.
 - **Next:** repeat Stage 1b (read-only) → manifest v3 with its own SHA-256 → owner review → Stage 1c attempt 2.
+
+## 0b. Attempt 2 result (2026-12-22 19:40–19:50 local, owner-approved, Test only)
+- Executor `tests/integration/ki118-session-remove.test.ts` at `0de9153`, manifest v3 (SHA-256 matched `0579025832eaa5ceec59e12c98b6b010c4dd8a8af22b09d968b6195cffc92d32`), S-05 verified; one transaction, committed. Exit 0, 623 s.
+- **Removed 1,407 rows by exact id; all 31 per-table counts equal the manifest** (0 mismatches). Sessions left: **1** (the real current session `2026-27`). KI-125: the 52 retained ids read before the run are all present afterwards (checked inside the transaction before commit). Every run re-planned live and matched v3 before the first delete; 0 outside references.
+- Result file: `playwright/.cache/ki118-stage1c-result-2026-12-22-attempt2.json`; log `playwright/.cache/ki118-stage1c-attempt2.log` (both git-ignored, no secrets).
+- Effect: the fixture years 1991–2024 are free again, which unblocks KI-118 Stage 2 (the full regression).
 
 ## 0a. Manifest v3 (read-only dry run, 2026-12-22 19:11–19:29 local, code `3eedf65`)
 - **File:** `playwright/.cache/ki118-stage1b-manifest-2026-12-22-v3.json` (git-ignored). **SHA-256 `0579025832eaa5ceec59e12c98b6b010c4dd8a8af22b09d968b6195cffc92d32`.**
