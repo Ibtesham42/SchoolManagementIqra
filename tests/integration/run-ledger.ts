@@ -77,6 +77,19 @@ export class RunLedger {
     return ledger;
   }
 
+  /**
+   * A ledger that exists only in memory and is never written to disk: the KI-118 dry run uses it to plan, read-only, the
+   * removal of a leftover run's rows from that run's own start time. It can't be finished (nothing is ever executed).
+   */
+  static forReview(run: string, suite: string, startedAt: Date, rows: Record<string, readonly string[]>): RunLedger {
+    if (!RUN_RE.test(run)) throw new Error(`run-ledger: malformed run id "${run}"`);
+    if (!SUITE_RE.test(suite)) throw new Error(`run-ledger: malformed suite name "${suite}"`);
+    if (Number.isNaN(startedAt.getTime())) throw new Error("run-ledger: invalid start time");
+    const ledger = new RunLedger(run, suite, startedAt, "");
+    for (const [table, ids] of Object.entries(rows)) ledger.record(table, ...ids);
+    return ledger;
+  }
+
   /** Records ids of `table` created by this run (null / undefined ignored, duplicates kept once). Returns the ids added. */
   record(table: string, ...ids: (string | null | undefined)[]): string[] {
     if (!TABLE_RE.test(table)) throw new Error(`run-ledger: bad table name "${table}"`);
@@ -104,6 +117,7 @@ export class RunLedger {
 
   /** Everything removed → the ledger file is deleted. Otherwise it stays, marked incomplete, for the owner to review. */
   finish(outcome: { remaining: Record<string, number>; stoppedBecause?: string }): void {
+    if (!this.file) throw new Error("run-ledger: a review ledger is never finished (it plans only)");
     const left = Object.fromEntries(Object.entries(outcome.remaining).filter(([, n]) => n > 0));
     if (Object.keys(left).length === 0 && !outcome.stoppedBecause) {
       rmSync(this.file, { force: true });
@@ -115,6 +129,7 @@ export class RunLedger {
   }
 
   private persist(extra: Partial<LedgerFile> = {}): void {
+    if (!this.file) return; // review ledger: memory only
     mkdirSync(this.file.slice(0, Math.max(this.file.lastIndexOf("/"), this.file.lastIndexOf("\\"))), { recursive: true });
     writeFileSync(`${this.file}.tmp`, JSON.stringify({ ...this.snapshot(), ...extra }), { encoding: "utf8" });
     renameSync(`${this.file}.tmp`, this.file);

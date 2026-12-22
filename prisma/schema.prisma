@@ -3926,3 +3926,99 @@ model AdmissionEnquiry {
   @@index([closedAt])
   @@map("admission_enquiry")
 }
+
+// ───────────────────────── Phase 9: public school-information assistant (PHASE_9_PLAN §3) ─────────────────────────
+// PUBLIC knowledge only (owner decision P9-O1/O2, 2026-12-22). No foreign key to any ERP table (ADR-011); actors are
+// in audit_log. Full-text search uses expression GIN indexes created in the migration SQL (checked by db:check).
+
+enum AssistantSource {
+  MANUAL
+  CMS
+}
+
+enum AssistantStatus {
+  DRAFT
+  PUBLISHED
+}
+
+enum AssistantAnswerKind {
+  FAQ
+  RETRIEVAL
+  LLM
+  FALLBACK
+  REFUSED
+  INVALID
+}
+
+/// A reviewed piece of public school information. The public path reads only status = PUBLISHED AND is_active.
+model AssistantKnowledge {
+  id          String          @id @default(cuid(2))
+  title       String          @db.VarChar(200)
+  source      AssistantSource @default(MANUAL)
+  /// CMS item id for source = CMS (no foreign key: the CMS is read through its published snapshot).
+  sourceRef   String?         @map("source_ref") @db.VarChar(64)
+  body        String
+  status      AssistantStatus @default(DRAFT)
+  isActive    Boolean         @default(true) @map("is_active")
+  version     Int             @default(1)
+  publishedAt DateTime?       @map("published_at") @db.Timestamptz(3)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  chunks      AssistantChunk[]
+
+  @@unique([source, sourceRef])
+  @@index([status, isActive])
+  @@map("assistant_knowledge")
+}
+
+/// Search passages of PUBLISHED knowledge, rebuilt on publish (removed with their knowledge item).
+model AssistantChunk {
+  id          String             @id @default(cuid(2))
+  knowledgeId String             @map("knowledge_id")
+  knowledge   AssistantKnowledge @relation(fields: [knowledgeId], references: [id], onDelete: Cascade)
+  ordinal     Int
+  text        String
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([knowledgeId, ordinal])
+  @@map("assistant_chunk")
+}
+
+model AssistantFaq {
+  id        String   @id @default(cuid(2))
+  question  String   @db.VarChar(300)
+  answer    String
+  /// Extra matching words, lower case.
+  keywords  String[] @default([])
+  isActive  Boolean  @default(true) @map("is_active")
+  sortOrder Int      @default(0) @map("sort_order")
+  version   Int      @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([isActive, sortOrder])
+  @@map("assistant_faq")
+}
+
+/// One public question and how it was answered. The question is stored REDACTED; the IP only as an HMAC. Purged after
+/// the retention period (P9-O7) by the daily cleanup.
+model AssistantMessage {
+  id         String              @id @default(cuid(2))
+  /// Random id from a first-party cookie (not linked to any account).
+  visitorId  String              @map("visitor_id") @db.VarChar(40)
+  ipHmac     String              @map("ip_hmac") @db.VarChar(64)
+  question   String              @db.VarChar(500)
+  kind       AssistantAnswerKind
+  /// Knowledge / FAQ ids the answer used.
+  sources    String[]            @default([])
+  latencyMs  Int                 @map("latency_ms")
+  /// Visitor feedback: 1 helpful, -1 not helpful.
+  feedback   Int?
+  createdAt  DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@index([kind, createdAt])
+  @@map("assistant_message")
+}

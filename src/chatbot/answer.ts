@@ -77,10 +77,12 @@ export async function answerQuestion(rawQuestion: string, deps: AnswerDeps): Pro
     return { kind: "REFUSED", text: deps.settings.personalText, sources: [], storedQuestion };
   }
 
-  const faq = matchFaq(storedQuestion, deps.faqs);
+  // Placeholders like [phone] are not search words.
+  const searchText = storedQuestion.replace(/\[(?:email|phone|id-number)\]/g, " ").replace(/\s+/g, " ").trim();
+  const faq = matchFaq(searchText, deps.faqs);
   if (faq) return { kind: "FAQ", text: faq.faq.answer, sources: [faq.faq.id], storedQuestion };
 
-  const passages = (await deps.retrieve(storedQuestion, TOP_K)).filter((p) => p.rank >= RETRIEVAL_THRESHOLD).sort((a, b) => b.rank - a.rank);
+  const passages = (await deps.retrieve(searchText, TOP_K)).filter((p) => p.rank >= RETRIEVAL_THRESHOLD).sort((a, b) => b.rank - a.rank);
   if (passages.length === 0) return { kind: "FALLBACK", text: deps.settings.fallbackText, sources: [], storedQuestion };
 
   const best = passages[0]!;

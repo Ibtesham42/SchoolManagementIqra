@@ -134,6 +134,11 @@ export const APP_TABLES_IN_FK_ORDER = [
   "cms_gallery_image", // → cms_gallery_album, stored_file
   "cms_menu_item", // → cms_menu_item (self)
   "admission_enquiry", // → user
+  // Phase 9-M1 public assistant — migration 20261222000000 (not applied anywhere yet).
+  "assistant_knowledge",
+  "assistant_chunk", // → assistant_knowledge
+  "assistant_faq",
+  "assistant_message",
   "audit_log",
   "notification",
   "staff_alert_marker", // no FKs (alert keys only; KI-115)

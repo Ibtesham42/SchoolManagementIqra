@@ -14,20 +14,29 @@ Created 2026-12-17 from a check of the repository, not from earlier reports alon
 
 ## 0. Live status and milestone log
 
-### 0.1 Current state (checked 2026-12-22)
-- **Branches:** `main` = `feda713`; `feat/phase7b-library` = `8581345` (9 commits ahead of `main`, `main` is its ancestor); `feat/phase8-public-cms` = `b4c3b67` (1 commit on top of `8581345`). All three are on origin and identical to local. **No PR exists yet** (no `refs/pull/*` on origin). `gh` is not installed on this machine, so PRs are opened by the owner from the prepared compare link.
-- **Phase 8 is committed** (`b4c3b67`, owner-approved 2026-12-20): 8A, 8B, 8C including 8C-M3 enquiries with e2e `enquiries` 3 / 3 on Test, and a Phase 8 security review (conditional GO, 0 Critical / 0 High). So §2 A1, B1 and C1 are done; their rows below are historical.
-- **`feat/phase8-public-cms` is now `88240d8`** (exact-id cleanup committed and pushed 2026-12-22). Uncommitted: `docs/PHASE_9_PLAN.md` (draft), the fixture-year count added to `e2e-baseline.test.ts`, and this file's later updates.
-- **KI-118** (full integration regression) is still open.
+### 0.1 Current state (checked 2026-12-22, evening)
+- **Branches** (linear, nothing lost): `main` = `feda713` → `feat/phase7b-library` = `8581345` (+9) → `feat/phase8-public-cms` = `15edb7a` (+3: Phase 8, `88240d8` exact-id cleanup, `15edb7a` Phase 9/10 groundwork). All on origin. **No PRs exist** (`gh` not installed; PR 1 link and PR 2 description prepared in the session scratchpad).
+- **KI-118** open. Stage 0 (baseline) ✔, Stage 1a (inventory) ✔, **Stage 1b (dry run) ✔ READY_FOR_OWNER_REVIEW**; Stage 1c (removal) awaits approval of the exact manifest.
+- **Uncommitted on `feat/phase8-public-cms`** (offline gate green, see M-9): Phase 9 M1/M2 code and migration draft, Phase 8D G3 keyboard spec, KI-118 Stage 1b / 1c tools, this file.
 
-### 0.2 Critical path to completion
-1. **M-cleanup:** owner review of the exact-id cleanup, then commit + push to `feat/phase8-public-cms` (approval).
-2. **M-PR1:** PR `feat/phase7b-library` → `main`; CI green; owner signs PHASE_7_CLOSURE_REVIEW; merge (approvals).
-3. **M-regression (A3, A4; closes KI-118):** every integration file, then every e2e spec, one at a time on Test with exact-id cleanup and before / after snapshots (Test-run approval).
-4. **M-PR2:** PR `feat/phase8-public-cms` → `main` after PR 1 is merged; CI green; merge (approvals).
-5. **M-8D:** Phase 8D quality gate (scope approval), then B3.
-6. **M-9:** Phase 9 assistant: plan → migration review → build → security review (scope + migration approvals). Offline design work can run in parallel with steps 3–5.
-7. **M-infra / M-golive:** A5–A8, C2–C4, D2–D6, E1–E7 (host choice, Production approvals, school input).
+### 0.2 Master list — everything still open (single source of truth)
+| # | Task | Status | Blocked on |
+|---|---|---|---|
+| 1 | KI-118 Stage 1c: remove the 44 leftover sessions (1,399 rows) from the approved manifest | executor ready, not run | **owner approval of manifest SHA-256 `188e9a69…fa01`** |
+| 2 | KI-118 Stages 2–4: every integration file, then every e2e spec, one at a time on Test, with before / after snapshots | procedure ready | 1, then Test-run approval |
+| 3 | PR 1 (`feat/phase7b-library` → `main`), CI, PHASE_7_CLOSURE_REVIEW sign-off, merge commit | body + link ready | owner opens PR (no `gh`), CI, approvals |
+| 4 | PR 2 (`feat/phase8-public-cms` → `main`) after PR 1 | body ready | 3, 2 |
+| 5 | Combined regression after both merges | — | 3, 4 |
+| 6 | Phase 8D: G1 Lighthouse (dev dependency), G2 detail pages / enquiry form axe, G3 keyboard (spec written), G4 Firefox, G5 real devices, G6 security delta, G7 closure | plan + G3 spec | scope + `lighthouse` approval; Test e2e run |
+| 7 | Phase 9 M1: migration `20261222000000_phase9_assistant` | draft + PGlite-tested | **owner SQL approval**, then apply to development / Test |
+| 8 | Phase 9 M1: `/erp/assistant` admin screens (knowledge, FAQs, settings) | services done, screens not built | — (offline next) |
+| 9 | Phase 9 M2: public `/assistant` page | built (offline) | 7 for any real run |
+| 10 | Phase 9: chat-log purge (P9-O7 retention), analytics, CMS source (P9-O6), integration + RBAC + e2e tests, security review, closure | not started | 7; P9-O5 / O7 decisions |
+| 11 | Phase 9 M4: a real AI provider adapter | interface + mock only; off by default | owner choice of provider (terms for minors, cost) |
+| 12 | Phase 10: host decision (KI-007) | comparison done | **owner decision** |
+| 13 | Phase 10: least-privilege roles on Test (`docs/sql/least_privilege_roles.sql`) | SQL ready | approval to apply on Test |
+| 14 | Phase 10: S3-compatible driver (optional), backup orchestration script, PG18 client tools, restore drills (DB + private files) | design done; `files:restore` built | host / off-site decision; tool install approval |
+| 15 | Phase 10: privacy + retention approval workflow, monitoring, security assessment, performance / accessibility, UAT, training docs, deployment + rollback + handover | planned (PHASE_10_PLAN) | host decision; school input |
 
 ### 0.3 Milestone log
 
@@ -65,6 +74,31 @@ Created 2026-12-17 from a check of the repository, not from earlier reports alon
 
 - `files:restore` built offline (KI-047 tooling gap): `npm run files:restore -- --from <backup>` copies a `files:backup` folder into an EMPTY store; no database access; every blob checked against its manifest hash before anything is written; never overwrites; invalid keys refused. Unit tests: 5 new in `tests/unit/drill-env-files.test.ts` (33 / 33). The real private-file drill (KI-047) still needs a run with synthetic files.
 - *Offline gate 2026-12-22 after all of the above:* typecheck ✔, lint ✔, check:deps ✔, unit **167 files / 4,037 tests ✔**. No database touched.
+
+**M-regression Stage 1a — session inventory on Test (owner-approved, run 2026-12-22 16:53, READ ONLY)**
+- S-05 verified the Test branch; one transaction, `transaction_read_only = on` asserted; output `playwright/.cache/ki118-inventory-2026-12-22.json` (git-ignored). No writes.
+- **45 sessions.** Keep: `2026-27` (current, created by `admin`, 2026-11-09). The other **44 are synthetic test leftovers** from 2026-12-05 – 12-08: 37 created through the app by run accounts (`<run>-root`, audit `session.create`), 7 written directly by fixtures (run-prefixed names such as `trmxc8cjfe-2714`, no audit row). None was created by a KI-125 or human account.
+- They occupy every past year 1991 – 2024 (34 sessions) plus 2028, 2033 and far-future fixture years (2516 – 2742). Direct references: 184 students (admitted session), 190 enrollments, 59 admission applications, 56 sections, 37 notices, 19 homework, 7 class subjects, 5 fee instalments, 2 fee structures, 5 transport routes, 2 fare slabs. Deeper rows (marks, attendance, invoices, payments, audit) hang off those students and sections.
+- *Next (Stage 1b, needs approval):* a READ-ONLY dry run of the exact-id closure for the 44 sessions — lists every row that would be deleted, refuses anything that touches KI-125 or rows outside the closure, and writes the manifest. Stage 1c (the deletion itself, from that manifest only, in one transaction) needs a separate approval.
+
+**M-regression Stage 1b — read-only dry run on Test (owner-approved; run 2026-12-22, v2 at 11:52 UTC)**
+- Tool: `tests/integration/ki118-session-dryrun.test.ts` (opt-in, S-05 verified, every query in a READ ONLY transaction, review ledgers in memory only — `RunLedger.forReview`, never written to disk).
+- Method: each of the 44 sessions proven to belong to exactly one test run (37 by their `session.create` audit actor `<run>-root`, 7 fixture rows by their run-prefixed name); per run, the suites' own closure planner rooted at that run's sessions, limited to rows created at or after its first session; every step's ownership proof executed.
+- v1 verdict **STOP** (kept as `…-v1.json`): 33 planned users had no run id in their username, and 21 audit entries were by those accounts. Cause: guardian portal accounts use the guardian's phone as username. Fix: a narrow proof — accepted only when linked to a guardian planned by the SAME run, username exactly that guardian's phone, inside the test-only range `10xxxxxxxx` (real Indian mobiles start 6–9); staff-linked or unlinked users never.
+- **v2 verdict READY_FOR_OWNER_REVIEW:** 33 runs, 44 sessions, **1,399 rows** in 303 exact-id delete steps, 0 column clears, 0 stored files; KI-125 rows in plan 0; rows outside the manifest referencing it 0; rows claimed by two runs 0; audit actors on planned rows: same run 1,188, same-run portal accounts 21, deleted accounts 7, anyone else 0. Never touched: audit_log, counters, rate-limit buckets, usage, settings, permissions, migrations.
+- Per table: guardian 164, student 184, student_enrollment 190, student_guardian 184, user 98 (+ user_role 98, session 6, account_activation 58), admission_application 59 (+ admission_guardian 59), section 56, notification 66, notice 37 (+ target 15, read 6), homework 19, student_status_change 8, fee_payment 8 (+ allocation 2, invoice 2 + item 2, claim 1, structure 2 + item 4, instalment 5), class_subject 7, transport (route 5, stop 6, slab 2, student 2), academic_session 44.
+- Manifest `playwright/.cache/ki118-stage1b-manifest-2026-12-22.json` (git-ignored), **SHA-256 `188e9a69a89cdabda047c2cb3777c6d332a8c1680ba181f59d568488ed67fa01`**.
+- Stage 1c executor ready (not run): `tests/integration/ki118-session-remove.test.ts` — refuses unless the file matches the approved hash; ONE transaction; Super Admin guard lock first; per run re-plans live and stops unless the plan equals the manifest exactly; KI-125 check; ownership re-proved; counts must match; post-checks (KI-125 intact, current session unchanged, no manifest session left, total = 1,399) before commit — else full rollback. Note: synthetic receipts (fee_payment 8, allocation 2) are removed with their immutability triggers switched off inside that transaction only, as the fee suites already do.
+
+**M-9 progress (2026-12-22, uncommitted, offline):**
+- Migration draft `20261222000000_phase9_assistant` + `docs/PHASE_9_MIGRATION_REVIEW.md` (SHA in the doc): four new tables, no existing table changed (settings in `features.assistant`), no FK to ERP tables, 16 CHECKs, English full-text GIN index. Generated offline by `prisma migrate diff`; verified identical to the schema diff; applied in PGlite after every earlier migration (8 tests). `db:check` verifies it once applied; `db-tables` lists the new tables for backups. Two defects found and fixed before review: `ip_hmac` CHECK expected 64 hex but the app's HMAC is 32; models used `cuid()` / no `updatedAt` contrary to the database rules.
+- `src/modules/assistant`: knowledge (draft → publish rebuilds passages in the same transaction; unpublish removes them; deactivate; delete drafts only) and FAQs (≤ 500); `chatbot.manage` + not portal on every call; row lock, version check, audit (titles / questions only). Settings save in `settings.service` (`chatbot.manage`, audited). Fixed before test: `z.coerce.boolean()` would have turned "false" into true.
+- `src/chatbot/store.ts` (only DB access of the chatbot: settings, active FAQs, PUBLISHED + active passages, append-only chat log; everything cached 60 s on a data version), `public.ts` (enabled → in-memory per-IP limit → pipeline → AI cap via `lib/usage` → redacted log; never throws), public `/assistant` page (works without JavaScript; answer as plain text).
+- Tests: unit `assistant-rules` 10, `chatbot-answer` 17 (incl. isolation: only store.ts touches the DB; store.ts names only assistant tables and the settings row; to_tsquery input can't carry operators), `chatbot-public` 7, `migration-phase9` 8. **Not yet:** integration / RBAC / e2e (need the migration applied), admin screens, purge.
+
+**M-8D progress:** `tests/e2e/public-keyboard.spec.ts` (G3: skip link, focus indicator on every Tab stop, no trap, 360 px menu by keyboard, enquiry controls named + reachable, reduced motion). Anonymous and read-only; typecheck / lint ✔; **not run** (needs the approved Test e2e session).
+
+- *Offline gate (2026-12-22 evening, whole tree):* typecheck ✔, lint ✔, check:deps ✔ (788 files), unit **170 files / 4,066 tests ✔**.
 
 **M-8D: Phase 8D quality gate — plan prepared (2026-12-22)**
 - `docs/PHASE_8D_PLAN.md`: what axe / 360 px already covers, gaps G1–G7 (Lighthouse mobile needs the `lighthouse` dev dependency; detail pages and the enquiry form in the axe sweep; keyboard / focus; Firefox; real devices; security delta; closure review). Awaits scope approval.

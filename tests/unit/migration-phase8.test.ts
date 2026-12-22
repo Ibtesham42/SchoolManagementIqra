@@ -11,13 +11,13 @@ const code = sql
 const TABLES = ["cms_page", "cms_section", "cms_post", "cms_download", "cms_gallery_album", "cms_gallery_image", "cms_menu_item", "admission_enquiry"];
 
 describe("migration 20261216000000 — public website CMS (static review)", () => {
-  it("one transaction with a lock timeout; marked for review; the latest migration, after 7F", () => {
+  it("one transaction with a lock timeout; marked for review; after 7F (Phase 9 follows it)", () => {
     expect(code.trimStart().startsWith("BEGIN;")).toBe(true);
     expect(code.trimEnd().endsWith("COMMIT;")).toBe(true);
     expect(code).toContain("SET LOCAL lock_timeout = '5s';");
     expect(sql).toMatch(/Review status: (AWAITING OWNER SQL APPROVAL|SQL approved by the owner \d{4}-\d{2}-\d{2})\./);
     const all = readdirSync(new URL("../../prisma/migrations/", import.meta.url)).filter((n) => /^\d{14}_/.test(n)).sort();
-    expect(all.at(-1)).toBe(NAME);
+    expect(all.indexOf(NAME)).toBeLessThan(all.indexOf("20261222000000_phase9_assistant"));
     expect(all.indexOf(NAME)).toBeGreaterThan(all.indexOf("20261215000300_phase7f_student_import_window"));
   });
 

@@ -5,6 +5,7 @@ import { configuredProvider, getLLMProvider, type LLMProvider } from "@/lib/ai/p
 import { answerQuestion, GUARDRAILS, MAX_QUESTION_CHARS, type AnswerDeps, type RankedPassage } from "@/chatbot/answer";
 import { matchFaq, type Faq } from "@/chatbot/faq";
 import { containsPersonalIdentifier, isPersonalQuestion, redactPersonal } from "@/chatbot/privacy";
+import { searchQuery } from "@/chatbot/store";
 
 // Phase 9 (PHASE_9_PLAN §2, §4): search-first public assistant core. Synthetic data only.
 
@@ -72,7 +73,7 @@ describe("assistant answer pipeline (search first)", () => {
     const d = deps();
     const a = await answerQuestion("Admission enquiry, call me on 9876543210 or mail parent@example.test", d);
     expect(a.storedQuestion).toBe("Admission enquiry, call me on [phone] or mail [email]");
-    expect(d.retrieve).toHaveBeenCalledWith("Admission enquiry, call me on [phone] or mail [email]", 6);
+    expect(d.retrieve).toHaveBeenCalledWith("Admission enquiry, call me on or mail", 6); // placeholders are not search words
   });
 
   it("refuses empty and over-long input without searching", async () => {
@@ -154,18 +155,42 @@ describe("privacy helpers", () => {
   });
 });
 
+describe("search query (to_tsquery input)", () => {
+  it("only lower-case words joined by OR: no tsquery operator can get through", () => {
+    expect(searchQuery("How do ADMISSIONS work?")).toBe("admissions | work");
+    expect(searchQuery("bus & (route) | !fees <-> :*")).toBe("bus | route | fees");
+    expect(searchQuery("the of and ?!")).toBeNull();
+    expect(searchQuery(Array.from({ length: 20 }, (_, i) => `word${i}`).join(" "))!.split(" | ")).toHaveLength(12);
+  });
+});
+
 describe("isolation (ADR-011)", () => {
-  it("src/chatbot imports only lib/* and its own files", () => {
+  it("src/chatbot imports only lib/* and its own files; only store.ts touches the database", () => {
     const dir = join(__dirname, "..", "..", "src", "chatbot");
     const bad: string[] = [];
     for (const f of readdirSync(dir).filter((x) => /\.tsx?$/.test(x))) {
       const src = readFileSync(join(dir, f), "utf8");
       for (const m of src.matchAll(/from\s+["']([^"']+)["']/g)) {
         const spec = m[1]!;
-        if (!(spec.startsWith("./") || spec.startsWith("@/lib/"))) bad.push(`${f}: ${spec}`);
+        const allowed = spec.startsWith("./") || spec.startsWith("@/lib/") || (f === "store.ts" && spec === "@/generated/prisma/client");
+        if (!allowed) bad.push(`${f}: ${spec}`);
       }
-      if (/\bprisma\./.test(src)) bad.push(`${f}: direct prisma use in the pure core`);
+      if (f !== "store.ts" && /\bprisma\b|@\/lib\/db\b/.test(src)) bad.push(`${f}: database access outside store.ts`);
     }
     expect(bad).toEqual([]);
+  });
+
+  it("store.ts reads only the assistant tables and the settings row (never ERP data)", () => {
+    const src = readFileSync(join(__dirname, "..", "..", "src", "chatbot", "store.ts"), "utf8");
+    const models = [...new Set([...src.matchAll(/prisma\.(\$?\w+)\./g), ...src.matchAll(/prisma\.(\$queryRaw)/g)].map((m) => m[1]!))].sort();
+    expect(models).toEqual(["$queryRaw", "assistantFaq", "assistantMessage", "schoolSetting"]);
+    expect(src.match(/prisma\.assistantMessage\.(\w+)/g)).toEqual(["prisma.assistantMessage.create"]); // the chat log is append-only here
+    const code = src.split(/\r?\n/).filter((l) => !l.trim().startsWith("*") && !l.trim().startsWith("//")).join("\n");
+    // SQL keywords are upper case in the source; a function after JOIN (to_tsquery(...)) is not a table.
+    const tables = [...new Set([...code.matchAll(/\b(?:FROM|JOIN)\s+"?([a-z_]+)\b"?(?!\s*\()/g)].map((m) => m[1]!))].sort();
+    expect(tables).toEqual(["assistant_chunk", "assistant_knowledge"]);
+    expect(code).toContain("k.status = 'PUBLISHED' AND k.is_active");
+    expect(src).toContain("select: { features: true }");
+    expect(src).not.toMatch(/queryRawUnsafe|executeRaw/);
   });
 });

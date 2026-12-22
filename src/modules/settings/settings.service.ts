@@ -1,3 +1,5 @@
+import { assistantSettingsSchema, readAssistantSettings, type AssistantSettings } from "@/lib/ai/assistant-settings";
+import { bumpAssistantData } from "@/lib/ai/assistant-cache";
 import { jsonEqual } from "@/lib/json-equal";
 import { lockPayroll } from "@/modules/payroll/payroll.tx";
 import { openSessionAttendanceDatesTx } from "@/modules/students/students.tx";
@@ -892,6 +894,34 @@ export async function updateWebsiteSettings(ctx: AuthContext, input: WebsiteSett
     await audit(tx, actorOf(ctx), { action: "settings.website_update", entityType: "SchoolSetting", entityId: SETTINGS_ID, before, after: next });
   });
   invalidateSchoolProfileCache();
+}
+
+// ───────────────────────────── Phase 9: public assistant settings (features.assistant) ─────────────────────────────
+
+export async function getAssistantSettingsForEdit(ctx: AuthContext): Promise<AssistantSettings> {
+  if (ctx.portal) throw new ForbiddenError();
+  authorize(ctx, "chatbot.manage");
+  const row = await prisma.schoolSetting.findUnique({ where: { id: SETTINGS_ID }, select: { features: true } });
+  return readAssistantSettings(row?.features);
+}
+
+/** Saves `features.assistant` (other keys kept), re-validated here, audited before / after (texts only, no personal data). */
+export async function updateAssistantSettings(ctx: AuthContext, input: AssistantSettings) {
+  if (ctx.portal) throw new ForbiddenError();
+  authorize(ctx, "chatbot.manage");
+  const next = assistantSettingsSchema.parse(input);
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT set_config('lock_timeout', '5s', true) AS lock_timeout`;
+    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM school_setting WHERE id = ${SETTINGS_ID} FOR UPDATE`;
+    if (locked.length === 0) throw new ConflictError("Save the school profile before changing assistant settings.");
+    const row = await tx.schoolSetting.findUniqueOrThrow({ where: { id: SETTINGS_ID }, select: { features: true } });
+    const features = row.features && typeof row.features === "object" && !Array.isArray(row.features) ? (row.features as Record<string, unknown>) : {};
+    const before = readAssistantSettings(features);
+    if (jsonEqual(before, next)) return;
+    await tx.schoolSetting.update({ where: { id: SETTINGS_ID }, data: { features: { ...features, assistant: next } as Prisma.InputJsonValue } });
+    await audit(tx, actorOf(ctx), { action: "settings.assistant_update", entityType: "SchoolSetting", entityId: SETTINGS_ID, before, after: next });
+  });
+  bumpAssistantData();
 }
 
 // ───────────────────────────── Phase 7C: certificate formats (idFormats.cert*) + features.certificates ─────────────────────────────

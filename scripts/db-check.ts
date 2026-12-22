@@ -369,6 +369,20 @@ async function main() {
       if (!ok) constraintProblems++;
     }
 
+
+    // Phase 9-M1 (migration 20261222000000): 16 CHECKs on the assistant tables and the full-text expression index.
+    if (applied.has("20261222000000_phase9_assistant")) {
+      const tables = ["assistant_knowledge", "assistant_chunk", "assistant_faq", "assistant_message"];
+      const c = await client.query<{ n: string; v: string }>(
+        "select count(*)::text n, count(*) filter (where con.convalidated)::text v from pg_constraint con join pg_class t on t.oid = con.conrelid join pg_namespace ns on ns.oid = t.relnamespace where ns.nspname = 'public' and con.contype = 'c' and t.relname = any($1)",
+        [tables],
+      );
+      const idx = await client.query<{ indexdef: string }>("select indexdef from pg_indexes where schemaname = 'public' and indexname = 'assistant_chunk_fts_idx'");
+      const fts = /USING gin \(to_tsvector\('english'::regconfig, text\)\)/.test(idx.rows[0]?.indexdef ?? "");
+      const ok = c.rows[0]?.n === "16" && c.rows[0]?.v === "16" && fts;
+      console.log(ok ? "✓ 16 Phase 9 assistant CHECK constraints validated; full-text index present" : `✗ Phase 9: ${c.rows[0]?.n}/16 CHECKs present, ${c.rows[0]?.v} validated; full-text index ${fts ? "present" : "missing or changed"}`);
+      if (!ok) constraintProblems++;
+    }
     const size = await client.query<{ bytes: string }>("select pg_database_size(current_database())::text as bytes");
     const bytes = Number(size.rows[0].bytes);
     const pct = ((bytes / FREE_STORAGE_BYTES) * 100).toFixed(1);
