@@ -36,9 +36,20 @@ export type SqlRunner = {
 
 type RawClient = { $queryRaw: <T>(q: Prisma.Sql) => Promise<T>; $executeRaw: (q: Prisma.Sql) => Promise<number> };
 type TxCapable = RawClient & { $transaction: <T>(fn: (tx: RawClient) => Promise<T>, opts?: { timeout?: number; maxWait?: number }) => Promise<T> };
+/**
+ * Transaction support is detected by READING `$transaction`, never with `"$transaction" in client`: the app client
+ * (`@/lib/db`) is a lazy Proxy with only a `get` trap, so the `in` operator asks its empty target and always answers
+ * false (KI-118 Stage 2, 2026-12-22: every fee suite's cleanup stopped with "needs a transaction-capable runner").
+ * The method is bound to the client, as the Proxy's own get trap binds it.
+ */
+function txMethod(client: RawClient | TxCapable): TxCapable["$transaction"] | null {
+  const fn: unknown = Reflect.get(client, "$transaction");
+  return typeof fn === "function" ? (fn.bind(client) as TxCapable["$transaction"]) : null;
+}
 export function prismaRunner(prisma: RawClient | TxCapable): SqlRunner {
   const base: SqlRunner = { rows: <T,>(q: Prisma.Sql) => prisma.$queryRaw<T[]>(q), exec: (q: Prisma.Sql) => prisma.$executeRaw(q) };
-  if ("$transaction" in prisma) base.transaction = (fn) => prisma.$transaction((tx) => fn(prismaRunner(tx)), { timeout: 60_000, maxWait: 20_000 });
+  const tx = txMethod(prisma);
+  if (tx) base.transaction = (fn) => tx((inner) => fn(prismaRunner(inner)), { timeout: 60_000, maxWait: 20_000 });
   return base;
 }
 

@@ -7,7 +7,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ledgerClosureSteps, NEVER_PLANNED, outsideReferences, plannedStorageKeys, readSchema } from "../integration/run-closure";
 import { CleanupStopped, protectedCleanup, type LockedRunner } from "../integration/run-cleanup";
-import { RunLedger, type SqlRunner } from "../integration/run-ledger";
+import { prismaRunner, RunLedger, type SqlRunner } from "../integration/run-ledger";
 
 /**
  * Integration cleanup remediation, proven OFFLINE: the foreign-key closure (`ledgerClosureSteps`) against an in-memory
@@ -262,6 +262,95 @@ describe("integration cleanup: foreign-key closure over the run ledger", () => {
     await protectedCleanup(db, ledger, steps);
     expect(await exists("academic_session", s1)).toBe(false);
     expect(await exists("student", st)).toBe(false);
+  });
+
+  // KI-118 Stage 2 (2026-12-22): the fee suites pass `prismaRunner(prisma)` where `prisma` is the app's lazy Proxy
+  // (get trap only). A Prisma-shaped client over PGlite, wrapped in the SAME Proxy shape as src/lib/db.ts.
+  const prismaShaped = (x: { query: PGlite["query"] }) => ({
+    $queryRaw: async <T,>(s: Prisma.Sql) => (await x.query(s.text, s.values as unknown[])).rows as T,
+    $executeRaw: async (s: Prisma.Sql) => (await x.query(s.text, s.values as unknown[])).affectedRows ?? 0,
+  });
+  const appLikeClient = () => {
+    const client = { ...prismaShaped(pg), $transaction: <T,>(fn: (tx: ReturnType<typeof prismaShaped>) => Promise<T>) => pg.transaction((tx) => fn(prismaShaped(tx))) };
+    return new Proxy({} as typeof client, {
+      get(_target, prop) {
+        const value: unknown = Reflect.get(client, prop, client);
+        return typeof value === "function" ? value.bind(client) : value;
+      },
+    });
+  };
+  async function paidInvoice(run: string, st: string, s1: string, ledger: RunLedger, createdAt: string | null = null) {
+    const cat = cuid();
+    const code = `F${randomBytes(3).toString("hex").toUpperCase()}`;
+    await q(`INSERT INTO fee_category (id, code, name, name_key, updated_at) VALUES ($1, $2, $2, $3, now())`, [cat, code, code.toLowerCase()]);
+    if (!createdAt) ledger.record("fee_category", cat);
+    const inv = await openingInvoice(st, s1, createdAt);
+    const item = cuid();
+    await q(`INSERT INTO fee_invoice_item (id, invoice_id, category_id, kind, description, amount, paid_amount) VALUES ($1, $2, $3, 'OPENING_BALANCE', 'Opening balance', 100, 100)`, [item, inv, cat]);
+    const pay = cuid();
+    await q(
+      `INSERT INTO fee_payment (id, receipt_no, student_id, amount, method, paid_on, idempotency_key, receipt_snapshot, updated_at, created_at)
+       VALUES ($1, $2, $3, 100, 'CASH', '2030-04-11', $4, '{}'::jsonb, now(), COALESCE($5::timestamptz, now()))`,
+      [pay, `R-${pay}`.slice(0, 40), st, `${run}-${pay}`.slice(0, 64), createdAt],
+    );
+    await q(`INSERT INTO fee_payment_allocation (payment_id, invoice_item_id, invoice_id, student_id, amount) VALUES ($1, $2, $3, $4, 100)`, [pay, item, inv, st]);
+    return { cat, inv, item, pay };
+  }
+  const triggersEnabled = async () =>
+    (await q<{ tgname: string; tgenabled: string }>(`SELECT tgname, tgenabled FROM pg_trigger WHERE tgname IN ('fee_payment_immutable', 'fee_payment_allocation_immutable') ORDER BY tgname`)).map((r) => `${r.tgname}:${r.tgenabled}`);
+  const allocationExists = async (pay: string) => (await q<{ n: number }>(`SELECT count(*)::int AS n FROM fee_payment_allocation WHERE payment_id = $1`, [pay]))[0]!.n > 0;
+
+  it("fee cleanup through the app-shaped Proxy client: a transaction-capable runner removes the run's receipt and allocation by exact id", async () => {
+    const run = newRun();
+    const client = appLikeClient();
+    expect("$transaction" in client).toBe(false); // what the old check asked, and why it failed
+    const runner = prismaRunner(client);
+    expect(runner.transaction).toBeTypeOf("function");
+
+    const ledger = await RunLedger.begin(runner, run, "unit-closure", dir);
+    const { s1, st, enr } = await enrolment(run, 2009, ledger);
+    const mine = await paidInvoice(run, st, s1, ledger);
+    // A receipt that existed before the run, for a student from before the run: must stay.
+    const oldSession = await session(`${run} old`, 1995, LONG_AGO);
+    const oldStudent = await student(oldSession, `${run}-old`, LONG_AGO);
+    const oldCode = `O${randomBytes(3).toString("hex").toUpperCase()}`;
+    const oldClass = cuid();
+    const oldSection = cuid();
+    await q(`INSERT INTO school_class (id, code, name, name_key, numeric_level, updated_at) VALUES ($1, $2, $2, $3, 1, now())`, [oldClass, oldCode, oldCode.toLowerCase()]);
+    await q(`INSERT INTO section (id, academic_session_id, class_id, name, name_key, code, capacity, updated_at) VALUES ($1, $2, $3, 'A', 'a', $4, 40, now())`, [oldSection, oldSession, oldClass, `${oldCode}-A`]);
+    await q(`INSERT INTO student_enrollment (id, student_id, academic_session_id, section_id, enrolled_on, updated_at, created_at) VALUES ($1, $2, $3, $4, '1995-06-01', now(), $5::timestamptz)`, [cuid(), oldStudent, oldSession, oldSection, LONG_AGO]);
+    const theirs = await paidInvoice(run, oldStudent, oldSession, ledger, LONG_AGO);
+
+    const { steps, planned } = await ledgerClosureSteps(runner, ledger);
+    expect(planned).toMatchObject({ fee_payment: 1, fee_payment_allocation: 1, fee_invoice_item: 1, fee_invoice: 1, student_enrollment: 1 });
+    expect(steps.find((s) => s.table === "fee_payment")!.ids).toEqual([mine.pay]);
+    await protectedCleanup(runner, ledger, steps);
+
+    expect(await exists("fee_payment", mine.pay)).toBe(false);
+    expect(await allocationExists(mine.pay)).toBe(false);
+    for (const [t, id] of [["fee_invoice_item", mine.item], ["fee_invoice", mine.inv], ["fee_category", mine.cat], ["student_enrollment", enr], ["student", st], ["academic_session", s1]] as const) expect(await exists(t, id), t).toBe(false);
+    // Older rows are untouched, and the receipt triggers are back on after the transaction.
+    expect(await exists("fee_payment", theirs.pay)).toBe(true);
+    expect(await allocationExists(theirs.pay)).toBe(true);
+    expect(await exists("fee_invoice", theirs.inv)).toBe(true);
+    expect(await triggersEnabled()).toEqual(["fee_payment_allocation_immutable:O", "fee_payment_immutable:O"]);
+    expect(existsSync(join(dir, `unit-closure-${run}.json`))).toBe(false); // ledger finished cleanly
+  });
+
+  it("without a transaction-capable runner, fee cleanup refuses while planning: nothing is deleted and the receipt stays protected", async () => {
+    const run = newRun();
+    const noTx = runner(pg); // rows + exec only
+    const ledger = await RunLedger.begin(noTx, run, "unit-closure", dir);
+    const { s1, st, enr } = await enrolment(run, 2010, ledger);
+    const mine = await paidInvoice(run, st, s1, ledger);
+    await expect(ledgerClosureSteps(noTx, ledger)).rejects.toThrow(/needs a transaction-capable runner/);
+    for (const [t, id] of [["fee_payment", mine.pay], ["fee_invoice", mine.inv], ["student_enrollment", enr], ["student", st], ["academic_session", s1]] as const) expect(await exists(t, id), t).toBe(true);
+    expect(await allocationExists(mine.pay)).toBe(true);
+    await expect(q(`DELETE FROM fee_payment WHERE id = $1`, [mine.pay])).rejects.toThrow(); // trigger still guards it
+    // Unit fixture only: remove through the proper path so later tests start clean.
+    const tx = prismaRunner(appLikeClient());
+    await protectedCleanup(tx, ledger, (await ledgerClosureSteps(tx, ledger)).steps);
+    expect(await exists("fee_payment", mine.pay)).toBe(false);
   });
 
   it("a row from before the run that references a run row is never planned: the cleanup stops and keeps the ledger", async () => {
