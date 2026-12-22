@@ -1,12 +1,21 @@
 # KI-118 Stage 1c — owner review of the deletion manifest
 
-**Status:** SUPERSEDED — Stage 1c attempt 1 stopped safely (see §0). A new manifest (v3) must be produced by a repeated Stage 1b dry run and reviewed before any new attempt. **Nothing has been deleted.**
+**Status:** FOR OWNER REVIEW — **manifest v3** (§0a). Attempt 1 with v2 stopped safely (§0). **Nothing has been deleted.** Sections 1–8 below describe v2; every rule in them applies to v3 unchanged, and §0a lists the only differences.
 
 ## 0. Attempt 1 result (2026-12-22, owner-approved run)
 - Ran the executor on the Test branch (S-05 verified) with the manifest below (SHA-256 matched). After ~9 minutes the database refused one delete: `update or delete on table "student_enrollment" violates RESTRICT setting of foreign key constraint "fee_invoice_student_id_academic_session_id_fkey" on table "fee_invoice"`. The error aborted the single transaction, so **every change was rolled back** (including the receipt-trigger switch). Exit code 1. Not yet independently re-read (no database access was approved for that); the next read-only dry run will confirm the 44 sessions are still present.
 - **Cause:** five foreign keys reference `student_enrollment` by `(student_id, academic_session_id)` instead of its `id` (fee_invoice, student_fee_charge, student_concession, student_transport, certificate — all ON DELETE RESTRICT). The planner and both outside-reference checks followed only keys onto `id`, so at least one invoice linked that way was neither planned nor reported. Because all five are RESTRICT, the gap could only ever make the delete fail, never change rows silently.
 - **Fix (offline, 2026-12-22):** the planner now follows those keys (joined on every column pair; only rows created after the run started), proves ownership through the same join, and one shared `outsideReferences()` checks EVERY foreign key on all its columns, used by both the dry run and Stage 1c. Offline proof: 4 new PGlite tests (`integration-run-closure`), including an exact reproduction; unit 172 files / 4,098 tests ✔.
 - **Next:** repeat Stage 1b (read-only) → manifest v3 with its own SHA-256 → owner review → Stage 1c attempt 2.
+
+## 0a. Manifest v3 (read-only dry run, 2026-12-22 19:11–19:29 local, code `3eedf65`)
+- **File:** `playwright/.cache/ki118-stage1b-manifest-2026-12-22-v3.json` (git-ignored). **SHA-256 `0579025832eaa5ceec59e12c98b6b010c4dd8a8af22b09d968b6195cffc92d32`.**
+- **Verdict:** `READY_FOR_OWNER_REVIEW`, 0 stop reasons (so 0 KI-125 rows, no run overlap, every user proven, no outside reference).
+- **Attempt 1 deleted nothing:** all 44 sessions and their rows are still present (same 33 runs, same per-table counts as v2 apart from the additions below).
+- **Total 1,407 rows** (v2: 1,399). Differences: `fee_invoice` 2 → **6**, `fee_invoice_item` 2 → **6** — two opening invoices (with one item each) in run `p6m3mxak4ona` (session 2015-16) and two in `p6m3mxc6kahd` (2020-21), linked to those runs' enrollments only by (student, session) — the rows attempt 1 tripped over. In both runs each item is deleted before its invoice and each invoice before the enrollment.
+- **Outside references:** 0, now checked over **every** foreign key on all its columns (the v2 check covered only keys onto `id`).
+- Unchanged: 8 synthetic receipts (handling §4), 0 column clears, 0 stored files, audit actors same-run 1,188 / same-run portal 21 / deleted accounts 7 / other 0; never touched: audit_log, sequence_counter, rate_limit_bucket, usage_counter, school_setting, permission, _prisma_migrations.
+- **Run command for attempt 2:** as §8 with `KI118_MANIFEST=<the v3 file>` and `KI118_MANIFEST_SHA256=0579025832eaa5ceec59e12c98b6b010c4dd8a8af22b09d968b6195cffc92d32`.
  Prepared offline from the Stage 1b manifest file and the migration SQL in the repository; no database was contacted for this review.
 
 ## 1. What is being approved
