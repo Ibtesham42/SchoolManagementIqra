@@ -22,7 +22,7 @@ Created 2026-12-17 from a check of the repository, not from earlier reports alon
 ### 0.2 Master list — everything still open (single source of truth)
 | # | Task | Status | Blocked on |
 |---|---|---|---|
-| 1 | KI-118 Stage 1c: remove the 44 leftover sessions (1,399 rows) from the approved manifest | executor ready, not run | **owner approval of manifest SHA-256 `188e9a69…fa01`** |
+| 1 | KI-118 Stage 1c: remove the 44 leftover sessions (1,399 rows) from the approved manifest — owner review packet `docs/KI118_STAGE1C_REVIEW.md` | executor ready (pre-delete outside-reference check added in review, uncommitted), not run | **owner approval of manifest SHA-256 `188e9a69…fa01`** |
 | 2 | KI-118 Stages 2–4: every integration file, then every e2e spec, one at a time on Test, with before / after snapshots | procedure ready | 1, then Test-run approval |
 | 3 | PR 1 (`feat/phase7b-library` → `main`), CI, PHASE_7_CLOSURE_REVIEW sign-off, merge commit | body + link ready | owner opens PR (no `gh`), CI, approvals |
 | 4 | PR 2 (`feat/phase8-public-cms` → `main`) after PR 1 | body ready | 3, 2 |
