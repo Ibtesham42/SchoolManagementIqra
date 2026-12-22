@@ -1,5 +1,5 @@
 /**
- * `npm run files:backup -- --dest <folder>` / `npm run files:verify [-- --dest <folder>]`
+ * `npm run files:backup -- --dest <folder>` / `npm run files:verify [-- --dest <folder>]` / `npm run files:restore -- --from <folder>`
  * (ADR-033). Logic and safety rules: scripts/files-backup-core.ts. Read-only towards the database;
  * prints counts only — never file names, contents, keys or connection strings.
  */
@@ -9,7 +9,7 @@ import { parse as parseDotenv } from "dotenv";
 import pg from "pg";
 import { decryptBuffer } from "../src/lib/crypto";
 import type { DrillClient } from "./backup-drill-core";
-import { runFilesBackup, runFilesVerify, type FilesDeps } from "./files-backup-core";
+import { runFilesBackup, runFilesRestore, runFilesVerify, type FilesDeps } from "./files-backup-core";
 
 const shellEnv = { ...process.env };
 const mode = process.argv[2];
@@ -43,9 +43,9 @@ const deps: FilesDeps = {
   projectDir: process.cwd(),
 };
 
-const run = mode === "backup" ? runFilesBackup : mode === "verify" ? runFilesVerify : null;
+const run = mode === "backup" ? runFilesBackup : mode === "verify" ? runFilesVerify : mode === "restore" ? runFilesRestore : null;
 if (!run) {
-  console.error("usage: files-backup.ts <backup|verify> [--dest <absolute folder>]");
+  console.error("usage: files-backup.ts <backup|verify> [--dest <absolute folder>] | restore --from <absolute folder>");
   process.exitCode = 1;
 } else {
   run(process.argv.slice(3), deps)

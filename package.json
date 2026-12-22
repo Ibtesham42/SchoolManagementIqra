@@ -30,6 +30,7 @@
     "backup:drill": "tsx scripts/backup-drill.ts",
     "files:backup": "tsx scripts/files-backup.ts backup",
     "files:verify": "tsx scripts/files-backup.ts verify",
+    "files:restore": "tsx scripts/files-backup.ts restore",
     "rbac:matrix": "tsx scripts/rbac-matrix.ts",
     "check:deps": "tsx scripts/check-deps.ts",
     "cleanup": "tsx scripts/cleanup.ts",

@@ -7,7 +7,7 @@ import { USERNAME_PATTERN } from "@/modules/identity/identity.schemas";
 import { resolveDrillTarget, readEnvValues, SetupError, type NeonBranch, type NeonEndpoint } from "../../scripts/setup-env-lib";
 import { RESTORE_ENV_FILE, runDrillEnv } from "../../scripts/drill-env";
 import type { SetupIO } from "../../scripts/setup-env";
-import { FilesBackupError, MANIFEST_FORMAT, runFilesBackup, runFilesVerify, validateDest, type FilesDeps, type Manifest, type ManifestEntry } from "../../scripts/files-backup-core";
+import { FilesBackupError, MANIFEST_FORMAT, runFilesBackup, runFilesRestore, runFilesVerify, validateDest, type FilesDeps, type Manifest, type ManifestEntry } from "../../scripts/files-backup-core";
 import type { DrillClient } from "../../scripts/backup-drill-core";
 
 /** ADR-033 drill credentials + file-store backup (G6-0). Synthetic and in memory only. */
@@ -235,6 +235,55 @@ describe("files:backup / files:verify", () => {
   });
   it("requires --dest for a backup", async () => {
     await expect(runFilesBackup([], filesWorld().deps)).rejects.toBeInstanceOf(FilesBackupError);
+  });
+});
+
+describe("files:restore (KI-047)", () => {
+  const emptyStore = (w: ReturnType<typeof filesWorld>) => {
+    for (const k of [...w.fs.keys()]) if (k.startsWith(`${STORE}/`)) w.fs.delete(k);
+  };
+  it("restores a backup into an empty store without touching any database; verify then passes", async () => {
+    const w = filesWorld();
+    await runFilesBackup(["--dest", "/backup"], w.deps);
+    const before = new Map([...w.fs].filter(([k]) => k.startsWith(`${STORE}/`)));
+    emptyStore(w);
+    const queriesBefore = w.queries.length;
+    expect(await runFilesRestore(["--from", "/backup"], w.deps)).toBe(true);
+    expect(w.queries.length).toBe(queriesBefore); // no database access during the restore
+    for (const [k, v] of before) expect(w.fs.get(k)?.equals(v), k).toBe(true); // byte-identical, private still encrypted
+    expect(w.logs.join("\n")).toMatch(/2 blob\(s\) restored \(1 private, still encrypted\)/);
+    expect(await runFilesVerify([], w.deps)).toBe(true);
+  });
+  it("refuses a store that already holds files and never overwrites", async () => {
+    const w = filesWorld();
+    await runFilesBackup(["--dest", "/backup"], w.deps);
+    await expect(runFilesRestore(["--from", "/backup"], w.deps)).rejects.toThrow(/must be empty/);
+  });
+  it("writes nothing when any blob fails its manifest hash", async () => {
+    const w = filesWorld({ tamper: true });
+    await runFilesBackup(["--dest", "/backup"], w.deps);
+    emptyStore(w);
+    expect(await runFilesRestore(["--from", "/backup"], w.deps)).toBe(false);
+    expect([...w.fs.keys()].some((k) => k.startsWith(`${STORE}/`))).toBe(false);
+    expect(w.logs.join("\n")).toMatch(/nothing written/);
+  });
+  it("writes nothing when a listed blob is missing or a key is invalid", async () => {
+    const w = filesWorld();
+    await runFilesBackup(["--dest", "/backup"], w.deps);
+    emptyStore(w);
+    w.fs.delete("/backup/public/2026/11/logoAAAAAAAAAAAAAAAA");
+    expect(await runFilesRestore(["--from", "/backup"], w.deps)).toBe(false);
+    const m = JSON.parse(w.fs.get("/backup/manifest.json")!.toString()) as Manifest;
+    m.entries = [{ ...m.entries[0]!, key: "../../etc/passwd" }];
+    w.fs.set("/backup/manifest.json", Buffer.from(JSON.stringify(m)));
+    expect(await runFilesRestore(["--from", "/backup"], w.deps)).toBe(false);
+    expect([...w.fs.keys()].some((k) => k.startsWith(`${STORE}/`))).toBe(false);
+  });
+  it("needs an absolute --from outside the project and the store", async () => {
+    const w = filesWorld();
+    await expect(runFilesRestore([], w.deps)).rejects.toThrow(/needs --from/);
+    await expect(runFilesRestore(["--from", "backup"], w.deps)).rejects.toThrow(/absolute/);
+    await expect(runFilesRestore(["--from", `${STORE}/x`], w.deps)).rejects.toThrow(/separate/);
   });
 });
 

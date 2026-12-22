@@ -212,3 +212,68 @@ export async function runFilesVerify(argv: string[], deps: FilesDeps): Promise<b
   for (const p of [...new Set(problems)]) deps.log(`✗ ${p}`);
   return problems.length === 0;
 }
+
+/**
+ * KI-047: restore a `files:backup` folder into an EMPTY store (`PRIVATE_STORAGE_LOCAL_DIR`). No database access at
+ * all: the manifest is the list of what to copy, and every blob is checked against its manifest hash BEFORE it is
+ * written; a store that already holds anything is refused, and no file is ever overwritten. Private blobs are copied
+ * as stored (still encrypted). Afterwards run `files:verify -- --dest <backup>` and `files:verify` against the restored
+ * database (BACKUP_AND_RECOVERY "Recovery sequence"). Counts only in the output.
+ */
+export function parseRestoreArgs(argv: string[]): { from: string } {
+  let from: string | null = null;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--from") from = argv[++i] ?? "";
+    else throw new FilesBackupError(`Unknown option "${argv[i].slice(0, 40)}". Use --from <absolute backup folder>.`);
+  }
+  if (!from || !from.trim()) throw new FilesBackupError("files:restore needs --from <absolute backup folder>.");
+  return { from };
+}
+
+export async function runFilesRestore(argv: string[], deps: FilesDeps): Promise<boolean> {
+  const { from } = parseRestoreArgs(argv);
+  assertShellClean(deps.shellEnv);
+  const env = deps.loadDevEnv();
+  const root = storageRoot(env);
+  const src = validateDest(from, deps.projectDir, root);
+  if (deps.exists(root) && !deps.isEmptyDir(root)) throw new FilesBackupError("PRIVATE_STORAGE_LOCAL_DIR must be empty: a restore never mixes with or overwrites existing files.");
+  const mpath = join(src, "manifest.json");
+  if (!deps.exists(mpath)) throw new FilesBackupError("manifest.json not found in --from.");
+  const manifest = JSON.parse(deps.readFile(mpath).toString("utf8")) as Manifest;
+  if (!READABLE_FORMATS.has(manifest.format) || !Array.isArray(manifest.entries)) throw new FilesBackupError("Unsupported manifest format.");
+
+  // Check everything first: nothing is written unless every listed blob is present and matches its hash.
+  const problems: string[] = [];
+  const blobs: { key: string; data: Buffer }[] = [];
+  for (const e of manifest.entries) {
+    let p: string;
+    try {
+      p = blobPath(src, e.key);
+    } catch {
+      problems.push("the manifest lists an invalid storage key");
+      continue;
+    }
+    if (!deps.exists(p)) {
+      problems.push("a blob listed in the manifest is missing from the backup");
+      continue;
+    }
+    const data = deps.readFile(p);
+    if (sha(data) !== e.blobSha256 || data.length !== e.blobBytes) {
+      problems.push("a blob does not match its manifest hash");
+      continue;
+    }
+    blobs.push({ key: e.key, data });
+  }
+  if (problems.length) {
+    deps.log(`files:restore: ${manifest.entries.length} manifest entr${manifest.entries.length === 1 ? "y" : "ies"}, ${problems.length} problem(s); nothing written`);
+    for (const p of [...new Set(problems)]) deps.log(`✗ ${p}`);
+    return false;
+  }
+  for (const b of blobs) {
+    const target = blobPath(root, b.key);
+    deps.mkdirp(resolve(target, ".."));
+    deps.writeFileExclusive(target, b.data);
+  }
+  deps.log(`files:restore: ${blobs.length} blob(s) restored (${manifest.entries.filter((e) => e.visibility === "PRIVATE").length} private, still encrypted); now run files:verify against the restored database`);
+  return true;
+}

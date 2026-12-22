@@ -17,7 +17,7 @@ Created 2026-12-17 from a check of the repository, not from earlier reports alon
 ### 0.1 Current state (checked 2026-12-22)
 - **Branches:** `main` = `feda713`; `feat/phase7b-library` = `8581345` (9 commits ahead of `main`, `main` is its ancestor); `feat/phase8-public-cms` = `b4c3b67` (1 commit on top of `8581345`). All three are on origin and identical to local. **No PR exists yet** (no `refs/pull/*` on origin). `gh` is not installed on this machine, so PRs are opened by the owner from the prepared compare link.
 - **Phase 8 is committed** (`b4c3b67`, owner-approved 2026-12-20): 8A, 8B, 8C including 8C-M3 enquiries with e2e `enquiries` 3 / 3 on Test, and a Phase 8 security review (conditional GO, 0 Critical / 0 High). So §2 A1, B1 and C1 are done; their rows below are historical.
-- **Uncommitted on `feat/phase8-public-cms`:** the exact-id integration cleanup (M-cleanup below): 69 modified and 5 new files. A backup copy is in `playwright/.cache/cleanup-backup-2026-12-22/` (git-ignored).
+- **`feat/phase8-public-cms` is now `88240d8`** (exact-id cleanup committed and pushed 2026-12-22). Uncommitted: `docs/PHASE_9_PLAN.md` (draft), the fixture-year count added to `e2e-baseline.test.ts`, and this file's later updates.
 - **KI-118** (full integration regression) is still open.
 
 ### 0.2 Critical path to completion
@@ -42,10 +42,11 @@ Created 2026-12-17 from a check of the repository, not from earlier reports alon
   - Checked, sound: tables without `created_at` are reached only through NOT NULL foreign keys to run rows (such a row cannot predate its parent); a row the run did not create that references a run row makes the delete fail, stopping the cleanup with the ledger kept as incomplete.
 - Fixed (intermittent unit failures, 2 of 5 full runs before the fix): `enquiry-ki127` (first import of the React form page) and `migration-phase7b` (walks every file under src/ and scripts/) hit the default 5 s timeout while all cores ran test files. Both now set an explicit 30 s timeout, as other heavy unit tests already do; no assertion changed.
 - *Owner decisions open:* (1) the one guard allowance for the rolled-back `TRUNCATE library_fine` refusal probe; (2) `payment-claims` using the app's `resetSubject()` (prefix of the run user's own id); (3) `library-m2` still restores the shared accession counter to its earlier value (lowers it); (4) review of the closure design itself.
-- *Commits:* none yet (needs approval).
+- *Commits:* `88240d8` on `feat/phase8-public-cms`, pushed 2026-12-22 (owner-approved).
 
 **M-regression: full integration + e2e regression on Test (A3, A4; closes KI-118) — procedure prepared, not started**
 - *Needs:* M-cleanup committed; owner approval naming the Test branch for each stage below.
+- *Stage 0 RESULT (run 2026-12-22 11:00 UTC, owner-approved, one READ ONLY transaction, S-05 verified the Test branch):* 121 tables; audit_log 13,552 rows (max id 13,693); KI-125 intact (24 users, 20 sessions, 24 role links, 2 pages, 6 sections); current session 2026-27; **45 academic sessions and 0 free fixture years for 1- and 2-session spans → Stage 2 is blocked until leftover synthetic sessions are removed (Stage 1).** Snapshot: `playwright/.cache/stage0-baseline-2026-12-22.json` (git-ignored). Run from the worktree with the process folder set to the main checkout (documented method; the main checkout stayed clean on `feda713`).
 - *Stage 0, read-only (approval):* S-05 / `env:check` that the target is Test; free fixture years for 1- and 2-session spans (`fixture-year.ts`: leftover sessions from interrupted runs exhausted them in December, KI-118 cause 2); a baseline snapshot of row counts per table and of the KI-125 rows (2 `cmsp` pages, 24 `cmsp` users) — no writes.
 - *Stage 1, if Stage 0 finds no free years:* an exact-id deletion manifest of the leftover synthetic sessions and their rows (as for KI-120), for owner review before anything is deleted. KI-125 rows are never in it.
 - *Stage 2:* every integration file, one at a time (`vitest run tests/integration/<file>`), in a fixed order, each run logging its ledger and cleanup counts. A failure is re-run once alone; a second failure is triaged (environment vs code) before continuing. No timeout, pool or assertion changes without approval.
@@ -53,7 +54,20 @@ Created 2026-12-17 from a check of the repository, not from earlier reports alon
 - *Stage 4:* the Stage 0 snapshot again: only the expected differences (audit rows, counters, rate-limit buckets); KI-125 identical; 0 incomplete ledgers. Result recorded here and in KNOWN_ISSUES (KI-118 closed only with this evidence).
 
 **M-9: Phase 9 AI school assistant**
-- *Status:* plan drafted in `docs/PHASE_9_PLAN.md` (2026-12-22), decisions P9-O1 – P9-O7 await the owner. Nothing implemented; no migration created.
+- *Status:* plan in `docs/PHASE_9_PLAN.md`. **Owner decision 2026-12-22:** public school information only; search first; optional AI with strict cost / usage controls; no private student, parent, staff or financial data (P9-O1, P9-O2). P9-O3 – P9-O7 still open.
+- *Implemented offline (uncommitted, 2026-12-22):* pure answer core with no database — `src/lib/ai/provider.ts` (provider interface; `none` default; null unless a provider is named AND `AI_DAILY_REQUEST_LIMIT` > 0), `src/chatbot/answer.ts` (validate → redact → personal-question redirect → FAQ → full-text retrieval → fallback; LLM only after the cap reservation and only if it cites a retrieved passage; provider failure → search answer), `privacy.ts` (redaction of emails, phone, Aadhaar-like and PAN numbers; personal-question detection), `faq.ts`, `text.ts`.
+- *Tests executed:* `tests/unit/chatbot-answer.test.ts` 15 / 15 (pipeline order, provider never called for FAQ / fallback / refusal / cap reached, grounding check, redaction, false-positive checks for general questions, isolation: `src/chatbot` imports only `lib/*` and itself); typecheck, lint, check:deps (778 files, no violations) ✔.
+- *Next:* migration proposal (M1: knowledge, chunks, FAQs, chat log) for review; the Postgres full-text retriever and the public route after it is approved.
+
+**M-10: Phase 10 production readiness — design prepared (2026-12-22, uncommitted)**
+- `docs/PHASE_10_PLAN.md`: host comparison (2026 terms re-checked: Cloudflare Workers Free excluded — CPU / memory / bundle limits and native modules; Netlify needs the S3 driver and its free terms are not confirmed; Koyeb's card requirement is unclear; recommendation unchanged — school-operated server + free Cloudflare Tunnel, or a paid VPS by owner decision), encrypted private storage (local driver hardening; S3-compatible driver design without a new dependency), backup / restore schedule and drills, deployment and rollback procedure, monitoring, decisions.
+- `docs/sql/least_privilege_roles.sql`: runtime role that is not the table owner (closes KI-106 once applied), append-only audit and receipts at the grant level (KI-024), read-only backup role, refusal checks to prove it on Test. Checked: the app runs no runtime DDL / TRUNCATE and never deletes receipts. **Not executed.**
+
+- `files:restore` built offline (KI-047 tooling gap): `npm run files:restore -- --from <backup>` copies a `files:backup` folder into an EMPTY store; no database access; every blob checked against its manifest hash before anything is written; never overwrites; invalid keys refused. Unit tests: 5 new in `tests/unit/drill-env-files.test.ts` (33 / 33). The real private-file drill (KI-047) still needs a run with synthetic files.
+- *Offline gate 2026-12-22 after all of the above:* typecheck ✔, lint ✔, check:deps ✔, unit **167 files / 4,037 tests ✔**. No database touched.
+
+**M-8D: Phase 8D quality gate — plan prepared (2026-12-22)**
+- `docs/PHASE_8D_PLAN.md`: what axe / 360 px already covers, gaps G1–G7 (Lighthouse mobile needs the `lighthouse` dev dependency; detail pages and the enquiry form in the axe sweep; keyboard / focus; Firefox; real devices; security delta; closure review). Awaits scope approval.
 
 **M-PR1: Phase 7 → `main`**
 - *Status:* title and description prepared (they disclose KI-118 and that the full regression has not been re-run); not opened. CI not started.

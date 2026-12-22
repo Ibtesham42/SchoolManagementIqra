@@ -57,6 +57,18 @@ describe.skipIf(!enabled)("e2e read-only baseline", () => {
           sections: await hashOf(Prisma.sql`SELECT s.* FROM cms_section s JOIN cms_page p ON p.id = s.page_id WHERE p.slug LIKE 'cmsp%'`),
         };
         const [cur] = await tx.$queryRaw<{ name: string | null }[]>`SELECT a.name FROM school_setting s LEFT JOIN academic_session a ON a.id = s.current_academic_session_id LIMIT 1`;
+        // KI-118 cause 2: free past years for fixture sessions (same rule as fixture-year.ts: 1991 … now − span − 1, no overlap).
+        const ranges = await tx.$queryRaw<{ s: Date; e: Date }[]>`SELECT start_date AS s, end_date AS e FROM academic_session`;
+        const freeYears = (span: number) => {
+          const out: number[] = [];
+          for (let y = 1991; y <= new Date().getUTCFullYear() - span - 1; y++) {
+            const from = Date.UTC(y, 3, 1);
+            const to = Date.UTC(y + span, 2, 31);
+            if (!ranges.some((r) => r.s.getTime() <= to && r.e.getTime() >= from)) out.push(y);
+          }
+          return out;
+        };
+        const fixtureYears = { span1: freeYears(1), span2: freeYears(2), sessionsTotal: ranges.length };
         return {
           at: new Date().toISOString(),
           readOnly: ro,
@@ -64,12 +76,13 @@ describe.skipIf(!enabled)("e2e read-only baseline", () => {
           auditLog: { count: Number(audit!.n), maxId: maxId.toString(), hashUpToMax: auditHash!.h ?? "", ...(hashUpToBase !== undefined ? { hashUpToBase } : {}) },
           ki125,
           currentSession: cur?.name ?? null,
+          fixtureYears,
         };
       },
       { timeout: 120_000, maxWait: 20_000 },
     );
     expect(snap.readOnly).toBe("on");
     writeFileSync(out!, JSON.stringify(snap, null, 1));
-    console.log(`[baseline] ${Object.keys(snap.tables).length} tables; audit_log ${snap.auditLog.count}; current session ${snap.currentSession}; KI-125 users ${snap.ki125.users.count}, pages ${snap.ki125.pages.count}`);
+    console.log(`[baseline] ${Object.keys(snap.tables).length} tables; audit_log ${snap.auditLog.count}; current session ${snap.currentSession}; KI-125 users ${snap.ki125.users.count}, pages ${snap.ki125.pages.count}; free fixture years span1 ${snap.fixtureYears.span1.length}, span2 ${snap.fixtureYears.span2.length} (sessions ${snap.fixtureYears.sessionsTotal})`);
   }, 180_000);
 });
