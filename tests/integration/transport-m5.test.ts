@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { discoverIds, protectedCleanup } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 7A-M5 against real Postgres (Test branch only, S-05 guard). PHASE_7_PLAN row 7A-M5:
@@ -30,6 +33,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("Transport 7A-M5 rollover, leavers, reports (integration)", () => {
   const run = `t5${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase().replace(/[^A-Z0-9]/g, "Q");
   const Y = 2100 + Math.floor(Math.random() * 700);
   const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
@@ -49,7 +59,7 @@ describe.skipIf(!enabled)("Transport 7A-M5 rollover, leavers, reports (integrati
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
   const charges = (studentId: string, sessionId = s2) =>
@@ -59,18 +69,19 @@ describe.skipIf(!enabled)("Transport 7A-M5 rollover, leavers, reports (integrati
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "transport-m5");
     transportCategoryExisted = (await m.prisma.feeCategory.count({ where: { code: "TRANSPORT" } })) > 0;
     manager = await login((await user("tm", "TRANSPORT_MANAGER")).id);
     accountant = await login((await user("acc", "ACCOUNTANT")).id);
     librarian = await login((await user("lib", "LIBRARIAN")).id);
     formatsBefore = await m.getFeeNumberFormats(accountant);
     await m.updateFeeNumberFormats(await login((await user("fmt", "SCHOOL_ADMIN")).id), { feeReceipt: `R${tag}/{SEQ:5}`, feeInvoice: `I${tag}/{SEQ:5}` });
-    prior = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y - 1}`, startDate: d(`${Y - 1}-04-01`), endDate: d(`${Y}-03-31`), status: "CLOSED" } })).id;
-    s1 = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } })).id;
-    s2 = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y + 1}`, startDate: d(`${Y + 1}-04-01`), endDate: d(`${Y + 2}-03-31`), status: "PLANNED" } })).id;
+    prior = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y - 1}`, startDate: d(`${Y - 1}-04-01`), endDate: d(`${Y}-03-31`), status: "CLOSED" } }))).id;
+    s1 = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } }))).id;
+    s2 = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y + 1}`, startDate: d(`${Y + 1}-04-01`), endDate: d(`${Y + 2}-03-31`), status: "PLANNED" } }))).id;
     Object.assign(rollover, { fromSessionId: s1, toSessionId: s2 });
-    c6 = (await m.prisma.schoolClass.create({ data: { code: `${tag}C6`, name: `${run} six`, nameKey: `${run} six`, numericLevel: 6 } })).id;
-    c7 = (await m.prisma.schoolClass.create({ data: { code: `${tag}C7`, name: `${run} seven`, nameKey: `${run} seven`, numericLevel: 7 } })).id;
+    c6 = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C6`, name: `${run} six`, nameKey: `${run} six`, numericLevel: 6 } }))).id;
+    c7 = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C7`, name: `${run} seven`, nameKey: `${run} seven`, numericLevel: 7 } }))).id;
     sec1 = (await m.prisma.section.create({ data: { academicSessionId: s1, classId: c6, name: "A", nameKey: "a", code: `${tag}C6-A`, capacity: 40 } })).id;
     sec2c7 = (await m.prisma.section.create({ data: { academicSessionId: s2, classId: c7, name: "A", nameKey: "a", code: `${tag}C7-A`, capacity: 40 } })).id;
     sec2c6 = (await m.prisma.section.create({ data: { academicSessionId: s2, classId: c6, name: "A", nameKey: "a", code: `${tag}C6-A`, capacity: 40 } })).id;
@@ -89,16 +100,16 @@ describe.skipIf(!enabled)("Transport 7A-M5 rollover, leavers, reports (integrati
     ).id;
     await m.prisma.studentEnrollment.create({ data: { studentId: manualStudent, academicSessionId: s2, sectionId: sec2c7, enrolledOn: d(`${Y + 1}-04-01`) } });
     // Next-session fees: tuition for class 7, two installments.
-    tui = (await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" }))!.id;
+    tui = (own("fee_category", await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" })))!.id;
     q1 = (await m.createFeeInstallment(accountant, { academicSessionId: s2, name: "Q1", dueOn: `${Y + 1}-04-10`, sortOrder: 0 }))!.id;
     q2 = (await m.createFeeInstallment(accountant, { academicSessionId: s2, name: "Q2", dueOn: `${Y + 1}-10-10`, sortOrder: 1 }))!.id;
     await m.createFeeStructure(accountant, { academicSessionId: s2, classId: c7, name: "Seven", items: [q1, q2].map((installmentId) => ({ categoryId: tui, installmentId, amount: "1000.00" })) });
     // Vehicles: 5 seats for this session; 3 seats on next session's R1.
     for (const [k, seats] of [["a", 5], ["b", 5], ["c", 5], ["d", 3], ["e", 5]] as const) {
-      vehicles.push((await m.createVehicle(manager, { registrationNo: `ZY${tag}${seats}${k.toUpperCase()}${vehicles.length}`, label: `Bus ${k} ${run}`, kind: "VAN", seatingCapacity: seats, ownership: "OWNED", contractorName: null })).id);
+      vehicles.push((own("transport_vehicle", await m.createVehicle(manager, { registrationNo: `ZY${tag}${seats}${k.toUpperCase()}${vehicles.length}`, label: `Bus ${k} ${run}`, kind: "VAN", seatingCapacity: seats, ownership: "OWNED", contractorName: null }))).id);
     }
-    const slab1 = (await m.createFareSlab(manager, { academicSessionId: s1, name: `Zone ${run}`, amount: "1000.00", oneWayAmount: "600.00" })).id;
-    slab2 = (await m.createFareSlab(manager, { academicSessionId: s2, name: `Zone ${run}`, amount: "1600.00", oneWayAmount: "900.00" })).id;
+    const slab1 = (own("transport_fare_slab", await m.createFareSlab(manager, { academicSessionId: s1, name: `Zone ${run}`, amount: "1000.00", oneWayAmount: "600.00" }))).id;
+    slab2 = (own("transport_fare_slab", await m.createFareSlab(manager, { academicSessionId: s2, name: `Zone ${run}`, amount: "1600.00", oneWayAmount: "900.00" }))).id;
     const route = async (sessionId: string, code: string, vehicleId: string) => (await m.createRoute(manager, { academicSessionId: sessionId, code: `${tag}${code}`, name: `Route ${code}`, vehicleId, driverCrewId: null, attendantCrewId: null, seatCap: null })).id;
     const stop = async (routeId: string, name: string, slab: string) => (await m.createStop(manager, { routeId, name, pickupTime: "07:10", dropTime: "14:20", fareSlabId: slab })).id;
     routesS1.R1 = await route(s1, "R1", vehicles[0]);
@@ -137,38 +148,27 @@ describe.skipIf(!enabled)("Transport 7A-M5 rollover, leavers, reports (integrati
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    const sessions = [s1, s2, prior].filter(Boolean);
-    await prisma.feeInvoiceItem.deleteMany({ where: { invoice: { academicSessionId: { in: sessions } } } });
-    await prisma.feeInvoice.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.studentFeeCharge.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.studentTransport.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.transportStop.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.transportRoute.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.transportFareSlab.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.transportVehicle.deleteMany({ where: { id: { in: vehicles } } });
-    await prisma.feeStructure.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.feeInstallment.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.feeCategory.deleteMany({ where: { code: { startsWith: tag } } });
-    if (!transportCategoryExisted && (await prisma.studentFeeCharge.count({ where: { category: { code: "TRANSPORT" } } })) === 0 && (await prisma.feeInvoiceItem.count({ where: { category: { code: "TRANSPORT" } } })) === 0) {
-      await prisma.feeCategory.deleteMany({ where: { code: "TRANSPORT" } });
-    }
-    await prisma.promotionDecision.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.student.deleteMany({ where: { id: { in: [...students, manualStudent].filter(Boolean) } } });
-    await prisma.section.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.schoolClass.deleteMany({ where: { id: { in: [c6, c7].filter(Boolean) } } });
-    await prisma.academicSession.deleteMany({ where: { id: { in: sessions } } });
-    const s = await prisma.schoolSetting.findUnique({ where: { id: "default" }, select: { idFormats: true } });
-    if (s) {
-      const f = { ...((s.idFormats ?? {}) as Record<string, unknown>) };
-      for (const k of ["feeReceipt", "feeInvoice"] as const) {
-        if (formatsBefore[k]) f[k] = formatsBefore[k];
-        else delete f[k];
+    try {
+      // Shared Test settings back as they were (receipt / invoice number formats this suite may have set).
+      const s = await prisma.schoolSetting.findUnique({ where: { id: "default" }, select: { idFormats: true } });
+      if (s) {
+        const f = { ...((s.idFormats ?? {}) as Record<string, unknown>) };
+        for (const k of ["feeReceipt", "feeInvoice"] as const) {
+          if (formatsBefore[k]) f[k] = formatsBefore[k];
+          else delete f[k];
+        }
+        await prisma.schoolSetting.update({ where: { id: "default" }, data: { idFormats: f as object } });
       }
-      await prisma.schoolSetting.update({ where: { id: "default" }, data: { idFormats: f as object } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // The TRANSPORT system head: removed only if this run created it (absent when beforeAll looked, created after the run
+      // started — by exact code); rows that use it are this run's and are planned with it.
+      if (!transportCategoryExisted) ledger.record("fee_category", ...(await discoverIds(db, ledger, "fee_category", [{ column: "code", in: ["TRANSPORT"] }])));
+      // Exact ids only: the ledger's rows and the rows that hang off them (fee rows, allocations, stops, routes, crew, …).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger)).steps);
+    } finally {
+      await prisma.$disconnect();
     }
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
   }, 300_000);
 
   it("RBAC: rollover needs transport.manage; reports need transport.read; reconciliation needs transport.manage or fee.report", async () => {

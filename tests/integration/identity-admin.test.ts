@@ -2,6 +2,9 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 import type { PermissionKey } from "@/lib/rbac/catalog";
 
 /**
@@ -13,6 +16,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/rbac/catalog")),
   ...(await import("@/lib/rbac/authorize")),
   ...(await import("@/lib/auth/session")),
@@ -26,6 +30,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("identity administration (integration)", () => {
   const run = `ia${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const ip = { ipHash: `ip-${run}` };
   let superCtx: Awaited<ReturnType<typeof m.validateSessionToken>>;
 
@@ -38,23 +49,32 @@ describe.skipIf(!enabled)("identity administration (integration)", () => {
     const { prisma } = m;
     // KI-044: full catalog (82 / 13 / 271) in one batched transaction, verified exactly — no user, no Super Admin.
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "identity-admin");
     const sa = await prisma.role.findUniqueOrThrow({ where: { key: "SUPER_ADMIN" } });
-    const u = await prisma.user.create({
+    const u = own("user", await prisma.user.create({
       data: { username: `${run}-root`, displayName: "Root", passwordHash: "x", roles: { create: { roleId: sa.id } } },
-    });
+    }));
     superCtx = await ctxFor(u.id);
   });
 
   afterAll(async () => {
-    await m.prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await m.prisma.role.deleteMany({ where: { key: { startsWith: "IT_" } } });
-    await m.prisma.$disconnect();
-  });
+    const { prisma } = m;
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
+  }, 120_000);
 
   it("creates a user with a one-time temporary password that forces a change", async () => {
     const { user, temporaryPassword } = await m.createUser(superCtx!, {
       username: `${run}-t1`, displayName: "Teacher One", email: `${run}-t1@example.test`, roleKeys: ["TEACHER"],
     });
+    own("user", user);
     const login = await m.login({ username: user.username, password: temporaryPassword, remember: false }, ip);
     expect(login.mustChangePassword).toBe(true);
     const row = await m.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
@@ -81,12 +101,12 @@ describe.skipIf(!enabled)("identity administration (integration)", () => {
   });
 
   it("delegated admins cannot touch Super Admins or escalate", async () => {
-    const custom = await m.prisma.role.create({ data: { key: `IT_DELEGATE_${run.toUpperCase()}`, name: "Delegate" } });
+    const custom = own("role", await m.prisma.role.create({ data: { key: `IT_DELEGATE_${run.toUpperCase()}`, name: "Delegate" } }));
     const ids = new Map((await m.prisma.permission.findMany()).map((p) => [p.key, p.id]));
     await m.prisma.rolePermission.createMany({
       data: ["user.read", "user.manage", "role.manage", "student.read"].map((k) => ({ roleId: custom.id, permissionId: ids.get(k)!, scope: "ALL" as const })),
     });
-    const d = await m.prisma.user.create({ data: { username: `${run}-delegate`, displayName: "Delegate", passwordHash: "x", roles: { create: { roleId: custom.id } } } });
+    const d = own("user", await m.prisma.user.create({ data: { username: `${run}-delegate`, displayName: "Delegate", passwordHash: "x", roles: { create: { roleId: custom.id } } } }));
     const dctx = await ctxFor(d.id);
     const root = await m.prisma.user.findUniqueOrThrow({ where: { username: `${run}-root` } });
     await expect(m.setUserActive(dctx, root.id, false)).rejects.toThrow(/Only a Super Admin/);
@@ -109,7 +129,7 @@ describe.skipIf(!enabled)("identity administration (integration)", () => {
     // Isolate: this test needs to know every active Super Admin.
     const others = await m.prisma.user.findMany({ where: { isActive: true, roles: { some: { roleId: sa.id } }, username: { not: { startsWith: run } } } });
     if (others.length > 0) return; // shared test DB with real admins — covered by unit tests instead
-    const a = await m.prisma.user.create({ data: { username: `${run}-sa-a`, displayName: "A", passwordHash: "x", roles: { create: { roleId: sa.id } } } });
+    const a = own("user", await m.prisma.user.create({ data: { username: `${run}-sa-a`, displayName: "A", passwordHash: "x", roles: { create: { roleId: sa.id } } } }));
     const actx = await ctxFor(a.id);
     const root = await m.prisma.user.findUniqueOrThrow({ where: { username: `${run}-root` } });
     // root and a deactivate each other at the same time: exactly one must succeed.
@@ -125,11 +145,11 @@ describe.skipIf(!enabled)("identity administration (integration)", () => {
     const others = await m.prisma.user.findMany({ where: { isActive: true, roles: { some: { roleId: sa.id } }, username: { not: { startsWith: run } } } });
     if (others.length > 0) return; // shared DB with real admins — invariant covered by unit tests
     await m.prisma.user.updateMany({ where: { username: { startsWith: run } }, data: { isActive: true } });
-    const a = await m.prisma.user.upsert({
+    const a = own("user", await m.prisma.user.upsert({
       where: { username: `${run}-sa-a` },
       create: { username: `${run}-sa-a`, displayName: "A", passwordHash: "x", roles: { create: { roleId: sa.id } } },
       update: {},
-    });
+    }));
     const root = await m.prisma.user.findUniqueOrThrow({ where: { username: `${run}-root` } });
     // Make exactly two active Super Admins: root and a.
     const actx = await ctxFor(a.id);
@@ -152,9 +172,9 @@ describe.skipIf(!enabled)("identity administration (integration)", () => {
     const d = await m.prisma.user.findUniqueOrThrow({ where: { username: `${run}-delegate` } });
     const dctx = await ctxFor(d.id);
     const principal = await m.prisma.role.findUniqueOrThrow({ where: { key: "PRINCIPAL" } });
-    const p = await m.prisma.user.create({
+    const p = own("user", await m.prisma.user.create({
       data: { username: `${run}-principal`, displayName: "Principal", passwordHash: "x", roles: { create: { roleId: principal.id } } },
-    });
+    }));
     await expect(m.adminResetPassword(dctx, p.id)).rejects.toThrow(/permissions you also hold/);
     await expect(m.setUserActive(dctx, p.id, false)).rejects.toThrow(/permissions you also hold/);
     await expect(m.revokeUserSessions(dctx, p.id)).rejects.toThrow(/permissions you also hold/);
@@ -164,7 +184,7 @@ describe.skipIf(!enabled)("identity administration (integration)", () => {
   it("system role is immutable; custom roles can be created, edited and deleted", async () => {
     const sa = await m.prisma.role.findUniqueOrThrow({ where: { key: "SUPER_ADMIN" } });
     await expect(m.setRolePermissions(superCtx!, { id: sa.id, grants: [] })).rejects.toThrow(/System roles/);
-    const r = await m.createRole(superCtx!, { key: `IT_COORD_${run.toUpperCase()}`, name: "Coordinator", description: "" });
+    const r = own("role", await m.createRole(superCtx!, { key: `IT_COORD_${run.toUpperCase()}`, name: "Coordinator", description: "" }));
     await m.setRolePermissions(superCtx!, { id: r.id, grants: [{ key: "timetable.read", scope: "ALL" }, { key: "student.read", scope: "ASSIGNED" }] });
     expect((await m.getRole(superCtx!, r.id)).grants).toHaveLength(2);
     await m.deleteRole(superCtx!, r.id);

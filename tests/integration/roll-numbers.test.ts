@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { absentCounterKeys, counterStep, protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * PENDING until migrations 20261110000000 + 20261111000000 are applied to the Neon "test" branch and
@@ -11,6 +14,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/modules/settings/settings.service")),
@@ -23,6 +27,15 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("roll numbers (integration)", () => {
   const run = `rn${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Sequence-counter keys that did not exist before this run (read in beforeAll). */
+  let createdCounters: string[] = [];
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const year = 2200 + Math.floor(Math.random() * 600);
   const sessionName = `${year}-${String((year + 1) % 100).padStart(2, "0")}`;
@@ -37,7 +50,7 @@ describe.skipIf(!enabled)("roll numbers (integration)", () => {
   }
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const version = async (id: string) => (await m.prisma.admissionApplication.findUniqueOrThrow({ where: { id }, select: { version: true } })).version;
   const batchVersion = async () => (await m.prisma.rollNumberBatch.findUniqueOrThrow({ where: { sectionId } })).version;
@@ -54,11 +67,14 @@ describe.skipIf(!enabled)("roll numbers (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "roll-numbers");
+    // Counters this run may create; only keys absent now may be removed afterwards (a counter is never lowered).
+    createdCounters = await absentCounterKeys(prismaRunner(m.prisma), [`student_id:${year}`, `admission_no:${year}`, `application_no:${sessionName}`]);
     const [root, pr, ao, t] = await Promise.all([user("root", "SUPER_ADMIN"), user("pr", "PRINCIPAL"), user("ao", "ADMISSION_OFFICER"), user("t", "TEACHER")]);
     [admin, principal, officer, teacher] = await Promise.all([ctxFor(root.id), ctxFor(pr.id), ctxFor(ao.id), ctxFor(t.id)]);
-    sessionId = (await m.createAcademicSession(admin, { name: sessionName, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` })).id;
+    sessionId = (own("academic_session", await m.createAcademicSession(admin, { name: sessionName, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` }))).id;
     await m.changeAcademicSessionStatus(admin, sessionId, "ACTIVE");
-    classId = (await m.createClass(admin, { code: `${tag}-N`, name: `${run} Class N`, numericLevel: 4, displayOrder: 0, defaultSectionCapacity: null }))!.id;
+    classId = (own("school_class", await m.createClass(admin, { code: `${tag}-N`, name: `${run} Class N`, numericLevel: 4, displayOrder: 0, defaultSectionCapacity: null })))!.id;
     const [sec] = await m.createSectionsBulk(admin, { academicSessionId: sessionId, classId, names: ["A"], capacity: 40 });
     [sectionId, sectionCode] = [sec.id, sec.code];
     for (const [f, l] of [["Rohit", "Singh"], ["amit", "kumar"], ["Zoya", "Ahmed"], ["Ananya", "Das"], ["Rahul", "Sharma"]]) await admit(f, l);
@@ -66,21 +82,15 @@ describe.skipIf(!enabled)("roll numbers (integration)", () => {
 
   afterAll(async () => {
     const { prisma } = m;
-    const apps = await prisma.admissionApplication.findMany({ where: { academicSessionId: sessionId }, select: { studentId: true } });
-    const studentIds = apps.map((a) => a.studentId).filter((x): x is string => !!x);
-    const guardians = await prisma.studentGuardian.findMany({ where: { studentId: { in: studentIds } }, select: { guardianId: true } });
-    await prisma.rollNumberBatch.deleteMany({ where: { sectionId } }); // numbers CASCADE
-    await prisma.admissionApplication.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.studentEnrollment.deleteMany({ where: { studentId: { in: studentIds } } });
-    await prisma.studentGuardian.deleteMany({ where: { studentId: { in: studentIds } } });
-    await prisma.student.deleteMany({ where: { id: { in: studentIds } } });
-    await prisma.guardian.deleteMany({ where: { id: { in: guardians.map((g) => g.guardianId) } } });
-    await prisma.sequenceCounter.deleteMany({ where: { key: { in: [`student_id:${year}`, `admission_no:${year}`, `application_no:${sessionName}`] } } });
-    await prisma.section.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.schoolClass.deleteMany({ where: { id: classId } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run).
+      await protectedCleanup(db, ledger, [...(await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps, await counterStep(db, createdCounters)]);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 120_000);
 
   it("approvals before any batch get no number; the preview has no side effects", async () => {

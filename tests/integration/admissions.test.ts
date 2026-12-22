@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { absentCounterKeys, counterStep, protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * PENDING until migrations 20261110000000 + 20261111000000 are applied to the Neon "test" branch and
@@ -11,6 +14,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/modules/settings/settings.service")),
@@ -22,6 +26,15 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("admission applications (integration)", () => {
   const run = `ad${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Sequence-counter keys that did not exist before this run (read in beforeAll). */
+  let createdCounters: string[] = [];
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const baseYear = 2200 + Math.floor(Math.random() * 600);
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -38,7 +51,7 @@ describe.skipIf(!enabled)("admission applications (integration)", () => {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
     // Portal accounts get a session only with a recorded privacy consent (Phase 6A); staff need none.
     const consent = roleKey === "PARENT" || roleKey === "STUDENT" ? { privacyConsentAt: new Date(), privacyConsentVersion: "1" } : {};
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...consent, roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...consent, roles: { create: { roleId: role.id } } } }));
   }
   const draftInput = (over: Record<string, unknown> = {}) => ({
     academicSessionId: sessionId, classId, firstName: "Synthetic", middleName: null, lastName: `Child${Math.random().toString(36).slice(2, 7)}`, dob: "2019-05-01", gender: "FEMALE" as const, ...over,
@@ -57,6 +70,9 @@ describe.skipIf(!enabled)("admission applications (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "admissions");
+    // Counters this run may create; only keys absent now may be removed afterwards (a counter is never lowered).
+    createdCounters = await absentCounterKeys(prismaRunner(m.prisma), [`application_no:${baseYear}-${String((baseYear + 1) % 100).padStart(2, "0")}`]);
     // Principal's admission.approve is an existing permission: on an existing database the seed doesn't add it
     // (design §4.1); the integration catalog setup seeds every catalog role exactly, so it is present here.
     const [root, ao, pr, t, acc, par] = await Promise.all([
@@ -64,10 +80,10 @@ describe.skipIf(!enabled)("admission applications (integration)", () => {
     ]);
     [admin, officer, principal, teacher, accountant, parent] = await Promise.all([ctxFor(root.id), ctxFor(ao.id), ctxFor(pr.id), ctxFor(t.id), ctxFor(acc.id), ctxFor(par.id)]);
     sessionName = `${baseYear}-${String((baseYear + 1) % 100).padStart(2, "0")}`;
-    const s = await m.createAcademicSession(admin, { name: sessionName, startDate: `${baseYear}-04-01`, endDate: `${baseYear + 1}-03-31` });
+    const s = own("academic_session", await m.createAcademicSession(admin, { name: sessionName, startDate: `${baseYear}-04-01`, endDate: `${baseYear + 1}-03-31` }));
     sessionId = s.id;
     sessionIds.push(s.id);
-    const c = (await m.createClass(admin, { code: `${tag}-1`, name: `${run} Class 1`, numericLevel: 1, displayOrder: 0, defaultSectionCapacity: null }))!;
+    const c = (own("school_class", await m.createClass(admin, { code: `${tag}-1`, name: `${run} Class 1`, numericLevel: 1, displayOrder: 0, defaultSectionCapacity: null })))!;
     classId = c.id;
     classIds.push(c.id);
     sectionId = (await m.createSectionsBulk(admin, { academicSessionId: sessionId, classId, names: ["A"], capacity: 30 }))[0].id;
@@ -75,14 +91,18 @@ describe.skipIf(!enabled)("admission applications (integration)", () => {
 
   afterAll(async () => {
     const { prisma } = m;
-    await prisma.admissionApplication.deleteMany({ where: { academicSessionId: { in: sessionIds } } });
-    if (sessionName) await prisma.sequenceCounter.deleteMany({ where: { key: `application_no:${sessionName}` } });
-    await prisma.section.deleteMany({ where: { academicSessionId: { in: sessionIds } } });
-    await prisma.schoolClass.deleteMany({ where: { id: { in: classIds } } });
-    await prisma.academicSession.deleteMany({ where: { id: { in: sessionIds } } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
-  });
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run), then the
+      // application counter if this run created it.
+      const plan = await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) });
+      await protectedCleanup(db, ledger, [...plan.steps, await counterStep(db, createdCounters)]);
+    } finally {
+      await prisma.$disconnect();
+    }
+  }, 120_000);
 
   it("draft → submit assigns APP-<session>-<seq>; review → section → reject; every step audited without personal values", async () => {
     const id = await readyDraft(officer);

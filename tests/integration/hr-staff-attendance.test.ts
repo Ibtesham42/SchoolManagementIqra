@@ -1,17 +1,21 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
-import { linkTeachingEmployee, removeStaffFixtures } from "./staff-fixture";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
+import { linkTeachingEmployee } from "./staff-fixture";
 
 /**
  * Phase 3B M4 — staff attendance marking, corrections and reads against real Postgres (Neon Test branch only, behind
  * the S-05 target guard; skipped without TEST_DATABASE_URL). Marking refuses future dates, so this suite uses a
  * synthetic academic session in a random PAST year (1942–1991, far before any real session) and moves its fixture
- * employees' joining dates back to 1941. Synthetic data only; removed in afterAll except audit rows (append-only).
+ * employees' joining dates back to 1941. Synthetic data only; removed in afterAll by exact id (only rows this run created) except audit rows (append-only).
  */
 const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/modules/hr/staff-attendance.service")),
@@ -22,6 +26,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("HR staff attendance (integration)", () => {
   const run = `sa${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const Y = 1942 + Math.floor(Math.random() * 50);
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -57,13 +68,14 @@ describe.skipIf(!enabled)("HR staff attendance (integration)", () => {
   }
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({
+    return own("user", await m.prisma.user.create({
       data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...(roleKey === "PARENT" || roleKey === "STUDENT" ? { privacyConsentAt: new Date(), privacyConsentVersion: "1" } : {}), roles: { create: { roleId: role.id } } }, // portal accounts need consent (6A)
-    });
+    }));
   }
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "hr-staff-attendance");
     const [h, hu, p, t, t2, sa, late] = await Promise.all([
       user("hr", "HR_MANAGER"),
       user("hru", "HR_MANAGER"),
@@ -73,11 +85,11 @@ describe.skipIf(!enabled)("HR staff attendance (integration)", () => {
       user("sa", "SUPER_ADMIN"),
       user("late", "LIBRARIAN"),
     ]);
-    empHr = await linkTeachingEmployee(m.prisma, tag, h.id, { staffType: "NON_TEACHING" });
-    const empP = await linkTeachingEmployee(m.prisma, tag, p.id);
-    empT = await linkTeachingEmployee(m.prisma, tag, t.id);
-    empT2 = await linkTeachingEmployee(m.prisma, tag, t2.id);
-    empLate = await linkTeachingEmployee(m.prisma, tag, late.id, { staffType: "NON_TEACHING" });
+    empHr = await linkTeachingEmployee(m.prisma, tag, h.id, { ledger: ledger!, staffType: "NON_TEACHING" });
+    const empP = await linkTeachingEmployee(m.prisma, tag, p.id, { ledger: ledger! });
+    empT = await linkTeachingEmployee(m.prisma, tag, t.id, { ledger: ledger! });
+    empT2 = await linkTeachingEmployee(m.prisma, tag, t2.id, { ledger: ledger! });
+    empLate = await linkTeachingEmployee(m.prisma, tag, late.id, { ledger: ledger!, staffType: "NON_TEACHING" });
     // Joining dates before the past-year session (dob ≥ 1940 and dob < joining — DB CHECK).
     await m.prisma.employee.updateMany({
       where: { id: { in: [empHr, empP, empT, empT2] } },
@@ -93,10 +105,10 @@ describe.skipIf(!enabled)("HR staff attendance (integration)", () => {
     }
     Object.assign(roleCtx, { HR_MANAGER: hr, PRINCIPAL: principal, TEACHER: teacher, SUPER_ADMIN: superAdmin });
     sessionId = (
-      await m.prisma.academicSession.create({
+      own("academic_session", await m.prisma.academicSession.create({
         data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" },
         select: { id: true },
-      })
+      }))
     ).id;
     const s = await m.prisma.schoolSetting.findFirst({ select: { weeklyOff: true } });
     weeklyOffBefore = s?.weeklyOff ?? null;
@@ -106,22 +118,18 @@ describe.skipIf(!enabled)("HR staff attendance (integration)", () => {
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    const range = { gte: d(`${Y}-04-01`), lte: d(`${Y + 1}-03-31`) };
-    await prisma.employeeAttendance.deleteMany({ where: { date: range } });
-    const types = await prisma.leaveType.findMany({ where: { code: { startsWith: tag } }, select: { id: true } });
-    const typeIds = types.map((t) => t.id);
-    await prisma.leaveRequest.deleteMany({ where: { leaveTypeId: { in: typeIds } } });
-    await prisma.leaveBalance.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.leaveType.deleteMany({ where: { id: { in: typeIds } } });
-    await prisma.holiday.deleteMany({ where: { date: range } });
-    await prisma.attendancePeriodLock.deleteMany({ where: { month: range } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    await prisma.schoolSetting.updateMany({
-      data: { weeklyOff: weeklyOffBefore === null ? { days: [], saturdays: [] } : (weeklyOffBefore as object) },
-    });
-    await removeStaffFixtures(prisma, tag);
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    try {
+      // Shared Test settings back as they were (weekly off).
+      await prisma.schoolSetting.updateMany({ data: { weeklyOff: weeklyOffBefore === null ? { days: [], saturdays: [] } : (weeklyOffBefore as object) } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only — never "every row in year Y": the ledger's rows (users, staff fixtures, sessions, leave types, the
+      // period locks this suite created) and the rows that hang off them (attendance of the run's employees, requests,
+      // balances, holidays the run's users created, …). The run's users go under the Super Admin guard lock.
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 180_000);
 
   it("marks a working day in one batch; times stored; audit has counts, no reason", async () => {
@@ -162,7 +170,7 @@ describe.skipIf(!enabled)("HR staff attendance (integration)", () => {
     expect((await mark(hr, monday(5, 2, 3), [entry(empT)])).created).toBe(1); // students-only holiday is a working day for staff
     await expect(mark(hr, "2999-01-07", [entry(empT)])).rejects.toBeInstanceOf(m.ValidationError);
     await expect(mark(hr, `${Y}-03-03`, [entry(empT)])).rejects.toBeInstanceOf(m.ValidationError); // before the session
-    await m.prisma.attendancePeriodLock.create({ data: { month: d(`${Y}-07-01`) } });
+    own("attendance_period_lock", await m.prisma.attendancePeriodLock.create({ data: { month: d(`${Y}-07-01`) } }));
     await expect(mark(hr, monday(7, 2), [entry(empT)])).rejects.toBeInstanceOf(m.ConflictError);
     expect(await row(empT, monday(7, 2))).toBeNull();
   });
@@ -180,10 +188,10 @@ describe.skipIf(!enabled)("HR staff attendance (integration)", () => {
   });
 
   it("approved leave owns its days: marking them is refused", async () => {
-    const t = await m.prisma.leaveType.create({
+    const t = own("leave_type", await m.prisma.leaveType.create({
       data: { code: `${tag}CL`, name: `${run} CL`, nameKey: `${run} cl`, isPaid: true, annualQuota: 10, allowHalfDay: false, carryForwardMax: 0, appliesTo: "ALL" },
       select: { id: true },
-    });
+    }));
     await m.prisma.leaveBalance.create({ data: { employeeId: empT2, leaveTypeId: t.id, academicSessionId: sessionId, allotted: 5 } });
     const day = monday(8, 2);
     const req = await m.applyForLeave(teacher2, { leaveTypeId: t.id, fromDate: day, toDate: day, halfDay: null, reason: "Synthetic" });
@@ -248,7 +256,8 @@ describe.skipIf(!enabled)("HR staff attendance (integration)", () => {
       const markResult = mark(ctx, day, [entry(empT2)]);
       if (key === "HR_MANAGER" || key === "SUPER_ADMIN") {
         await markResult;
-        await m.prisma.employeeAttendance.deleteMany({ where: { employeeId: empT2, date: d(day) } });
+        const marked = await m.prisma.employeeAttendance.findUniqueOrThrow({ where: { employeeId_date: { employeeId: empT2, date: d(day) } }, select: { id: true } });
+        await m.prisma.employeeAttendance.delete({ where: { id: marked.id } }); // the row just marked, by exact id
       } else {
         await expect(markResult, key).rejects.toBeInstanceOf(m.ForbiddenError);
       }

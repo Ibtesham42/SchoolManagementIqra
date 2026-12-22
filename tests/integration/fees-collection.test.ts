@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 5B-M1 counter collection against real Postgres (Neon Test only, S-05 guard; skipped without TEST_DATABASE_URL).
@@ -24,6 +27,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("fee collection (integration)", () => {
   const run = `fp${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const iso = (x: Date) => x.toISOString().slice(0, 10);
   const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
@@ -37,12 +47,13 @@ describe.skipIf(!enabled)("fee collection (integration)", () => {
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "fees-collection");
     accountant = await login((await user("acc", "ACCOUNTANT")).id);
     accountant2 = await login((await user("acc2", "ACCOUNTANT")).id);
     formatsBefore = await m.getFeeNumberFormats(accountant);
@@ -51,15 +62,15 @@ describe.skipIf(!enabled)("fee collection (integration)", () => {
     today = m.todayInTimeZone();
     const start = new Date(d(today).getTime() - 90 * 86_400_000);
     const end = new Date(d(today).getTime() + 200 * 86_400_000);
-    sessionId = (await m.prisma.academicSession.create({ data: { name: `${run}-now`, startDate: start, endDate: end, status: "ACTIVE" } })).id;
-    classId = (await m.prisma.schoolClass.create({ data: { code: `${tag}C4`, name: `${run} four`, nameKey: `${run} four`, numericLevel: 4 } })).id;
+    sessionId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-now`, startDate: start, endDate: end, status: "ACTIVE" } }))).id;
+    classId = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C4`, name: `${run} four`, nameKey: `${run} four`, numericLevel: 4 } }))).id;
     const sectionId = (await m.prisma.section.create({ data: { academicSessionId: sessionId, classId, name: "A", nameKey: "a", code: `${tag}C4-A`, capacity: 40 } })).id;
     const s = await m.prisma.student.create({
       data: { studentCode: `${tag}-STU-1`, admissionNo: `${tag}-ADM-1`, firstName: "Synthetic", fullName: "Synthetic Payer", fullNameNormalized: "synthetic payer", dob: d("2090-06-01"), gender: "OTHER", admissionDate: start, admittedSessionId: sessionId },
     });
     studentId = s.id;
     await m.prisma.studentEnrollment.create({ data: { studentId, academicSessionId: sessionId, sectionId, enrolledOn: start } });
-    tui = (await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" }))!.id;
+    tui = (own("fee_category", await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" })))!.id;
     q1 = (await m.createFeeInstallment(accountant, { academicSessionId: sessionId, name: "Q1", dueOn: iso(new Date(d(today).getTime() - 30 * 86_400_000)), sortOrder: 0 }))!.id;
     q2 = (await m.createFeeInstallment(accountant, { academicSessionId: sessionId, name: "Q2", dueOn: iso(new Date(d(today).getTime() + 60 * 86_400_000)), sortOrder: 1 }))!.id;
     await m.createFeeStructure(accountant, { academicSessionId: sessionId, classId, name: "Four", items: [{ categoryId: tui, installmentId: q1, amount: "3000.00" }, { categoryId: tui, installmentId: q2, amount: "3000.00" }] });
@@ -70,38 +81,25 @@ describe.skipIf(!enabled)("fee collection (integration)", () => {
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    // Receipts and allocations are append-only by trigger (review 5A M1); test data is removed with the trigger
-    // temporarily disabled in this transaction only.
-    await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`ALTER TABLE fee_payment_allocation DISABLE TRIGGER fee_payment_allocation_immutable`;
-      await tx.$executeRaw`ALTER TABLE fee_payment DISABLE TRIGGER fee_payment_immutable`;
-      await tx.feePaymentAllocation.deleteMany({ where: { studentId } });
-      await tx.feePayment.deleteMany({ where: { studentId } });
-      await tx.$executeRaw`ALTER TABLE fee_payment ENABLE TRIGGER fee_payment_immutable`;
-      await tx.$executeRaw`ALTER TABLE fee_payment_allocation ENABLE TRIGGER fee_payment_allocation_immutable`;
-    });
-    await prisma.feeInvoiceItem.deleteMany({ where: { invoice: { academicSessionId: sessionId } } });
-    await prisma.feeInvoice.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.lateFeeRule.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.feeStructure.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.feeInstallment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.feeCategory.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.student.deleteMany({ where: { id: studentId } });
-    await prisma.section.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.schoolClass.deleteMany({ where: { id: classId } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    const s = await prisma.schoolSetting.findUnique({ where: { id: "default" }, select: { idFormats: true } });
-    if (s) {
-      const f = { ...((s.idFormats ?? {}) as Record<string, unknown>) };
-      for (const k of ["feeReceipt", "feeInvoice"] as const) {
-        if (formatsBefore[k]) f[k] = formatsBefore[k];
-        else delete f[k];
+    try {
+      // Shared Test settings back as they were (receipt / invoice number formats this suite may have set).
+      const s = await prisma.schoolSetting.findUnique({ where: { id: "default" }, select: { idFormats: true } });
+      if (s) {
+        const f = { ...((s.idFormats ?? {}) as Record<string, unknown>) };
+        for (const k of ["feeReceipt", "feeInvoice"] as const) {
+          if (formatsBefore[k]) f[k] = formatsBefore[k];
+          else delete f[k];
+        }
+        await prisma.schoolSetting.update({ where: { id: "default" }, data: { idFormats: f as object } });
       }
-      await prisma.schoolSetting.update({ where: { id: "default" }, data: { idFormats: f as object } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them. Receipts and allocations are append-only by
+      // trigger (review 5A M1): run-closure removes this run's own rows with the trigger disabled inside one transaction.
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger)).steps);
+    } finally {
+      await prisma.$disconnect();
     }
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
   }, 180_000);
 
   it("the counter shows oldest first with today's late fee; a partial payment goes to the oldest invoice and freezes its late fee", async () => {

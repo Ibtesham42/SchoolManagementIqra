@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
-import { linkTeachingEmployee, removeStaffFixtures } from "./staff-fixture";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
+import { linkTeachingEmployee } from "./staff-fixture";
 
 /**
  * Phase 7D-M2 / M3 against real Postgres (Test branch only, S-05 guard). PHASE_7_PLAN 7D acceptance:
@@ -18,6 +21,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/modules/inventory/setup.service")),
   ...(await import("@/modules/inventory/stock.service")),
@@ -27,6 +31,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("Inventory 7D-M2 / M3 (integration)", () => {
   const run = `iv${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase().replace(/[^A-Z0-9]/g, "Q");
   const day = "2026-01-15";
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -36,7 +47,7 @@ describe.skipIf(!enabled)("Inventory 7D-M2 / M3 (integration)", () => {
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
   const onHand = async (itemId: string, locationId: string) =>
@@ -48,41 +59,34 @@ describe.skipIf(!enabled)("Inventory 7D-M2 / M3 (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "inventory-m2");
     before = { idFormats: (await m.prisma.schoolSetting.findUniqueOrThrow({ where: { id: "default" }, select: { idFormats: true } })).idFormats };
     const adminUser = await user("adm", "SCHOOL_ADMIN");
     admin = await login(adminUser.id);
     principal = await login((await user("prin", "PRINCIPAL")).id);
     vp = await login((await user("vp", "VICE_PRINCIPAL")).id);
     superAdmin = await login((await user("sa", "SUPER_ADMIN")).id);
-    staffId = await linkTeachingEmployee(m.prisma, run, adminUser.id, { staffType: "NON_TEACHING" });
-    consumables = (await m.createInventoryCategory(admin, { name: `${run} stationery`, kind: "CONSUMABLE" })).id;
-    assets = (await m.createInventoryCategory(admin, { name: `${run} computers`, kind: "ASSET" })).id;
-    storeA = (await m.createInventoryLocation(admin, { name: `${run} main store`, kind: "STORE" })).id;
-    storeB = (await m.createInventoryLocation(admin, { name: `${run} science lab`, kind: "LAB" })).id;
+    staffId = await linkTeachingEmployee(m.prisma, run, adminUser.id, { ledger: ledger!, staffType: "NON_TEACHING" });
+    consumables = (own("inventory_category", await m.createInventoryCategory(admin, { name: `${run} stationery`, kind: "CONSUMABLE" }))).id;
+    assets = (own("inventory_category", await m.createInventoryCategory(admin, { name: `${run} computers`, kind: "ASSET" }))).id;
+    storeA = (own("inventory_location", await m.createInventoryLocation(admin, { name: `${run} main store`, kind: "STORE" }))).id;
+    storeB = (own("inventory_location", await m.createInventoryLocation(admin, { name: `${run} science lab`, kind: "LAB" }))).id;
     item = await newItem("chalk", 5);
   }, 300_000);
 
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    await prisma.schoolSetting.update({ where: { id: "default" }, data: { idFormats: (before.idFormats ?? {}) as object } });
-    const items = (await prisma.inventoryItem.findMany({ where: { name: { startsWith: run } }, select: { id: true } })).map((i) => i.id);
-    await prisma.inventoryMovement.deleteMany({ where: { itemId: { in: items }, reversesId: { not: null } } });
-    await prisma.inventoryMovement.deleteMany({ where: { itemId: { in: items } } });
-    await prisma.inventoryStock.deleteMany({ where: { itemId: { in: items } } });
-    await prisma.inventoryItem.deleteMany({ where: { id: { in: items } } });
-    const assetIds = (await prisma.asset.findMany({ where: { name: { startsWith: run } }, select: { id: true } })).map((a) => a.id);
-    await prisma.assetDisposal.deleteMany({ where: { assetId: { in: assetIds } } });
-    await prisma.assetMaintenance.deleteMany({ where: { assetId: { in: assetIds } } });
-    await prisma.assetEvent.deleteMany({ where: { assetId: { in: assetIds } } });
-    await prisma.asset.deleteMany({ where: { id: { in: assetIds } } });
-    await prisma.inventoryCategory.deleteMany({ where: { name: { startsWith: run } } });
-    await prisma.inventoryLocation.deleteMany({ where: { name: { startsWith: run } } });
-    await prisma.inventoryVendor.deleteMany({ where: { name: { startsWith: run } } });
-    // The shared asset_tag counter stays: a counter is never lowered.
-    await removeStaffFixtures(prisma, run);
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    try {
+      // Shared Test settings back as they were (id formats). The shared asset_tag counter stays: a counter is never lowered.
+      await prisma.schoolSetting.update({ where: { id: "default" }, data: { idFormats: (before.idFormats ?? {}) as object } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows (categories, locations, items, assets, staff fixtures) and the rows that hang off them.
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 300_000);
 
   it("RBAC: Principal and VP read but can't write stock", async () => {

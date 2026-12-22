@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
-import { linkTeachingEmployee, removeStaffFixtures } from "./staff-fixture";
+import { discoverIds, idStep, ledgerUserSteps, protectedCleanup } from "./run-cleanup";
+import { prismaRunner, RunLedger } from "./run-ledger";
+import { linkTeachingEmployee, staffFixtureSteps } from "./staff-fixture";
 
 /**
  * Phase 3C-M2 employee salaries (maker-checker, P7) against real Postgres (Neon Test branch only, behind the S-05
  * target guard; skipped without TEST_DATABASE_URL). Real partial unique indexes, CHECKs, locks, versions and audit rows.
- * Synthetic data; payroll runs in far-future months; removed in afterAll except audit rows (append-only, S-07).
+ * Synthetic data; removed in afterAll by exact id (only rows this run created) except audit rows (append-only, S-07).
  */
 const enabled = integrationEnabled();
 
@@ -24,15 +26,20 @@ describe.skipIf(!enabled)("payroll employee salaries (integration)", () => {
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
   let hr: Ctx, principal: Ctx, accountant: Ctx;
   let empHr: string, empP: string, empT: string, structureId: string;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const u = await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    ledger!.record("user", u.id);
+    return u;
   }
   const ctxOf = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "payroll-salaries");
     // Salaries may start at most 12 months ahead, and every approved / paid payroll month on or after a month closes it
     // (P5, P16), school-wide. So: the year after the last approved / paid payroll month on Test (never before the
     // fixture staff joined, 2020-06), and it must still fit inside the 12-month limit.
@@ -44,23 +51,39 @@ describe.skipIf(!enabled)("payroll employee salaries (integration)", () => {
       throw new Error(`No payroll year is open on Test (last approved / paid month ${last?.month.toISOString().slice(0, 7)}); remove leftover payroll runs.`);
     }
     const [h, p, a, t] = [await user("hr", "HR_MANAGER"), await user("pr", "PRINCIPAL"), await user("acc", "ACCOUNTANT"), await user("t", "TEACHER")];
-    empHr = await linkTeachingEmployee(m.prisma, tag, h.id, { staffType: "NON_TEACHING" });
-    empP = await linkTeachingEmployee(m.prisma, tag, p.id);
-    await linkTeachingEmployee(m.prisma, tag, a.id, { staffType: "NON_TEACHING" });
-    empT = await linkTeachingEmployee(m.prisma, tag, t.id);
+    empHr = await linkTeachingEmployee(m.prisma, tag, h.id, { staffType: "NON_TEACHING", ledger });
+    empP = await linkTeachingEmployee(m.prisma, tag, p.id, { ledger });
+    await linkTeachingEmployee(m.prisma, tag, a.id, { staffType: "NON_TEACHING", ledger });
+    empT = await linkTeachingEmployee(m.prisma, tag, t.id, { ledger });
     [hr, principal, accountant] = [await ctxOf(h.id), await ctxOf(p.id), await ctxOf(a.id)];
     structureId = (await m.prisma.salaryStructure.create({ data: { name: `${run} Teaching`, nameKey: `${run} teaching` } })).id;
+    ledger.record("salary_structure", structureId);
   }, 180_000);
 
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    await prisma.payrollRun.deleteMany({ where: { month: { gte: new Date(`${Y}-01-01`), lte: new Date(`${Y}-12-01`) } } });
-    await prisma.employeeSalary.deleteMany({ where: { structureId } });
-    await prisma.salaryStructure.deleteMany({ where: { id: structureId } });
-    await removeStaffFixtures(prisma, tag);
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Salary proposals the service created: on this run's structure AND for this run's employees.
+      const salaryOwner = [
+        { column: "structure_id", in: ledger.ids("salary_structure") },
+        { column: "employee_id", in: ledger.ids("employee") },
+      ];
+      const salaries = await discoverIds(db, ledger, "employee_salary", salaryOwner);
+      ledger.record("employee_salary", ...salaries);
+      // Only the payroll run this suite created (never "every run in year Y").
+      await protectedCleanup(db, ledger, [
+        await idStep(db, ledger, "payroll_run", ledger.ids("payroll_run")),
+        await idStep(db, ledger, "employee_salary", salaries, salaryOwner),
+        await idStep(db, ledger, "salary_structure", ledger.ids("salary_structure")),
+        ...(await staffFixtureSteps(db, ledger)),
+        ...(await ledgerUserSteps(db, ledger)),
+      ]);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 180_000);
 
   it("HR proposes, the Principal approves; one pending proposal per employee; audit never holds the amount", async () => {
@@ -91,7 +114,8 @@ describe.skipIf(!enabled)("payroll employee salaries (integration)", () => {
     await expect(m.decideSalary(principal, { id: p.id, version: 1, decision: "APPROVE", note: "" })).rejects.toThrow(/approved salary from that month/);
     await m.decideSalary(principal, { id: p.id, version: 1, decision: "REJECT", note: "Synthetic: same month as current" });
     expect((await m.getEmployeeSalaries(hr, empT)).history.find((h) => h.id === p.id)).toMatchObject({ status: "REJECTED", decisionNote: "Synthetic: same month as current" });
-    await m.prisma.payrollRun.create({ data: { month: new Date(`${Y}-06-01`), status: "APPROVED", dayBasis: "WORKING_DAYS", preparedAt: new Date(), approvedAt: new Date() } });
+    const closed = await m.prisma.payrollRun.create({ data: { month: new Date(`${Y}-06-01`), status: "APPROVED", dayBasis: "WORKING_DAYS", preparedAt: new Date(), approvedAt: new Date() } });
+    ledger!.record("payroll_run", closed.id);
     await expect(m.proposeSalary(hr, { employeeId: empT, structureId, basic: "33000", effectiveFrom: `${Y}-05` })).rejects.toThrow(/already approved/);
     expect((await m.proposeSalary(hr, { employeeId: empT, structureId, basic: "33000", effectiveFrom: `${Y}-07` })).id).toBeTruthy();
   });

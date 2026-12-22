@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * PENDING until TEST_DATABASE_URL (Neon "test" branch, migrated) is configured — skipped otherwise.
@@ -14,6 +17,7 @@ const enabled = integrationEnabled();
 const load = async () => ({
   ...(await import("@/lib/crypto")),
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/rbac/catalog")),
   ...(await import("@/lib/rbac/authorize")),
   ...(await import("@/lib/auth/session")),
@@ -28,6 +32,13 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 
 describe.skipIf(!enabled)("school settings, files and sessions (integration)", () => {
   const run = `sf${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   // Far-future, run-specific years so repeated runs never overlap each other or real sessions.
   const baseYear = 2200 + Math.floor(Math.random() * 600);
   const sessionName = (y: number) => `${y}-${String((y + 1) % 100).padStart(2, "0")}`;
@@ -49,12 +60,13 @@ describe.skipIf(!enabled)("school settings, files and sessions (integration)", (
     m.setStorageDriverForTests(driver);
     // KI-044: full catalog (82 / 13 / 271) in one batched transaction, verified exactly — no user, no Super Admin.
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "settings-files");
     const [sa, teacher] = await Promise.all([
       prisma.role.findUniqueOrThrow({ where: { key: "SUPER_ADMIN" } }),
       prisma.role.findUniqueOrThrow({ where: { key: "TEACHER" } }),
     ]);
-    const root = await prisma.user.create({ data: { username: `${run}-root`, displayName: "Root", passwordHash: "x", roles: { create: { roleId: sa.id } } } });
-    const t = await prisma.user.create({ data: { username: `${run}-t`, displayName: "Teacher", passwordHash: "x", roles: { create: { roleId: teacher.id } } } });
+    const root = own("user", await prisma.user.create({ data: { username: `${run}-root`, displayName: "Root", passwordHash: "x", roles: { create: { roleId: sa.id } } } }));
+    const t = own("user", await prisma.user.create({ data: { username: `${run}-t`, displayName: "Teacher", passwordHash: "x", roles: { create: { roleId: teacher.id } } } }));
     superCtx = await ctxFor(root.id);
     teacherCtx = await ctxFor(t.id);
     previousCurrent = (await prisma.schoolSetting.findUnique({ where: { id: "default" }, select: { currentAcademicSessionId: true } }))?.currentAcademicSessionId ?? null;
@@ -62,13 +74,20 @@ describe.skipIf(!enabled)("school settings, files and sessions (integration)", (
 
   afterAll(async () => {
     const { prisma } = m;
-    // Restore only what beforeAll actually read: a setup that failed earlier must not write defaults over real settings (KI-118 follow-up).
-    if (previousCurrent !== undefined) await prisma.schoolSetting.updateMany({ where: { id: "default" }, data: { currentAcademicSessionId: previousCurrent } });
-    await prisma.academicSession.deleteMany({ where: { id: { in: createdSessionIds } } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    m.setStorageDriverForTests(undefined);
-    await prisma.$disconnect();
-  });
+    if (!prisma) return;
+    try {
+      // Restore only what beforeAll actually read: a setup that failed earlier must not write defaults over real settings (KI-118 follow-up).
+      if (previousCurrent !== undefined) await prisma.schoolSetting.updateMany({ where: { id: "default" }, data: { currentAcademicSessionId: previousCurrent } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows (users, sessions) and the rows that hang off them (logo files the run's users
+      // uploaded — retired, no longer referenced by the settings —, sessions, …). Blobs live in the in-memory driver only.
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      m.setStorageDriverForTests(undefined);
+      await prisma.$disconnect();
+    }
+  }, 120_000);
 
   const profile = () => ({
     name: "Demo Public School",
@@ -150,7 +169,7 @@ describe.skipIf(!enabled)("school settings, files and sessions (integration)", (
   });
 
   it("runs the session lifecycle: create → edit → activate → current → close guard", async () => {
-    const a = await m.createAcademicSession(superCtx!, range(baseYear));
+    const a = own("academic_session", await m.createAcademicSession(superCtx!, range(baseYear)));
     createdSessionIds.push(a.id);
     await m.updateAcademicSession(superCtx!, a.id, { ...range(baseYear), endDate: `${baseYear + 1}-03-30` });
     await m.changeAcademicSessionStatus(superCtx!, a.id, "ACTIVE");
@@ -163,10 +182,10 @@ describe.skipIf(!enabled)("school settings, files and sessions (integration)", (
 
   it("School Admin can manage settings and sessions (owner decision), audited under their name", async () => {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: "SCHOOL_ADMIN" } });
-    const u = await m.prisma.user.create({ data: { username: `${run}-sa`, displayName: "School Admin", passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const u = own("user", await m.prisma.user.create({ data: { username: `${run}-sa`, displayName: "School Admin", passwordHash: "x", roles: { create: { roleId: role.id } } } }));
     const adminCtx = await ctxFor(u.id);
     await m.updateSchoolProfile(adminCtx, profile());
-    const s2 = await m.createAcademicSession(adminCtx, range(baseYear + 3));
+    const s2 = own("academic_session", await m.createAcademicSession(adminCtx, range(baseYear + 3)));
     createdSessionIds.push(s2.id);
     expect(await m.prisma.auditLog.count({ where: { actorId: u.id, action: { in: ["settings.profile_update", "session.create"] } } })).toBe(2);
   });

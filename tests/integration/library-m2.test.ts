@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { counterStep, protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 7B-M2 — the library catalogue against real Postgres (Test branch only, behind the S-05 guard): categories (L1),
@@ -23,6 +26,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("Library 7B-M2 catalogue (integration)", () => {
   const run = `lb${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase().replace(/[^A-Z0-9]/g, "Q");
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
   let librarian: Ctx, teacher: Ctx, accountant: Ctx;
@@ -41,10 +51,10 @@ describe.skipIf(!enabled)("Library 7B-M2 catalogue (integration)", () => {
   }
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   async function category(name: string) {
-    const c = await m.createCategory(librarian, { name: `${name} ${run}` });
+    const c = own("library_category", await m.createCategory(librarian, { name: `${name} ${run}` }));
     categoryIds.push(c.id);
     return c.id;
   }
@@ -53,6 +63,7 @@ describe.skipIf(!enabled)("Library 7B-M2 catalogue (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "library-m2");
     const [lib, teach, acc] = await Promise.all([user("lib", "LIBRARIAN"), user("teach", "TEACHER"), user("acc", "ACCOUNTANT")]);
     [librarian, teacher, accountant] = await Promise.all([lib, teach, acc].map((u) => ctxFor(u.id)));
     counterBefore = (await m.prisma.sequenceCounter.findUnique({ where: { key: KEY }, select: { value: true } }))?.value ?? null;
@@ -61,16 +72,20 @@ describe.skipIf(!enabled)("Library 7B-M2 catalogue (integration)", () => {
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    const books = await prisma.libraryBook.findMany({ where: { OR: [{ id: { in: bookIds } }, { categoryId: { in: categoryIds } }] }, select: { id: true } });
-    await prisma.libraryCopy.deleteMany({ where: { bookId: { in: books.map((b) => b.id) } } });
-    await prisma.libraryBook.deleteMany({ where: { id: { in: books.map((b) => b.id) } } });
-    await prisma.libraryCategory.deleteMany({ where: { id: { in: categoryIds } } });
-    if (counterBefore === null) await prisma.sequenceCounter.deleteMany({ where: { key: KEY } });
-    else await prisma.sequenceCounter.update({ where: { key: KEY }, data: { value: counterBefore } });
-    await prisma.$transaction(async (tx) => {
-      await m.lockSuperAdminGuard(tx);
-      await tx.user.deleteMany({ where: { username: { startsWith: run } } });
-    });
+    try {
+      // The shared accession counter: a counter this run created (absent before) is removed by its exact key; one that
+      // existed goes back to the value read in beforeAll (as before this remediation).
+      if (counterBefore !== null) await prisma.sequenceCounter.update({ where: { key: KEY }, data: { value: counterBefore } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows (users, categories, books) and the rows that hang off them (copies, imported books
+      // of the run's categories). The run's users go under the Super Admin guard lock, as before.
+      const created = counterBefore === null ? await counterStep(db, [KEY]) : null;
+      const plan = await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) });
+      await protectedCleanup(db, ledger, created ? [...plan.steps, created] : plan.steps);
+    } finally {
+      // No disconnect here: the next describe block in this file still uses the client.
+    }
   }, 120_000);
 
   it("RBAC: readers read but can't write; roles without library permissions and portal accounts are refused", async () => {
@@ -86,7 +101,7 @@ describe.skipIf(!enabled)("Library 7B-M2 catalogue (integration)", () => {
   it("categories (L1): unique names ignoring case and spacing; rename; deactivate keeps books but refuses new ones; never deleted", async () => {
     const cat = await category("Reference");
     await expect(m.createCategory(librarian, { name: `  REFERENCE   ${run}`.replace(run, run.toUpperCase()) })).rejects.toBeInstanceOf(m.ValidationError);
-    const b = await m.createBook(librarian, book("Atlas", cat));
+    const b = own("library_book", await m.createBook(librarian, book("Atlas", cat)));
     bookIds.push(b.id);
     await m.setCategoryActive(librarian, { id: cat, version: await versionOf("libraryCategory", cat), active: false });
     await expect(m.createBook(librarian, book("Atlas 2", cat))).rejects.toThrow(/no longer in use/);
@@ -106,7 +121,7 @@ describe.skipIf(!enabled)("Library 7B-M2 catalogue (integration)", () => {
 
   it("accession numbers (O14): from the sequence; legacy numbers verbatim; the counter moves past imported numbers; no duplicates", async () => {
     const cat = await category("Science");
-    const b = await m.createBook(librarian, book("Physics", cat, { isbn: "9780306406157" }));
+    const b = own("library_book", await m.createBook(librarian, book("Physics", cat, { isbn: "9780306406157" })));
     bookIds.push(b.id);
     const auto = await m.addCopies(librarian, copies(b.id, { accession: "AUTO", count: 2 }));
     expect(auto.accessionNos).toHaveLength(2);
@@ -131,7 +146,7 @@ describe.skipIf(!enabled)("Library 7B-M2 catalogue (integration)", () => {
 
   it("copies: withdraw needs a reason and keeps it; reinstate; a book with live copies can't be removed", async () => {
     const cat = await category("History");
-    const b = await m.createBook(librarian, book("Ancient", cat));
+    const b = own("library_book", await m.createBook(librarian, book("Ancient", cat)));
     bookIds.push(b.id);
     await m.addCopies(librarian, copies(b.id, { accession: "MANUAL", numbers: [`H${tag}/1`] }));
     const copy = (await m.getBook(librarian, b.id)).copies[0]!;
@@ -152,7 +167,7 @@ describe.skipIf(!enabled)("Library 7B-M2 catalogue (integration)", () => {
   it("legacy import: preview writes nothing; confirm is all-or-nothing, groups copies, matches existing books", async () => {
     const cat = await category("Novels");
     const name = `Novels ${run}`;
-    const existing = await m.createBook(librarian, book("Old Favourite", cat, { isbn: "0306406152" }));
+    const existing = own("library_book", await m.createBook(librarian, book("Old Favourite", cat, { isbn: "0306406152" })));
     bookIds.push(existing.id);
     const H = [...m.IMPORT_HEADER];
     const row = (o: Partial<Record<(typeof m.IMPORT_HEADER)[number], string>>) => H.map((h) => o[h] ?? "");
@@ -193,6 +208,13 @@ describe.skipIf(!enabled)("Library 7B-M2 catalogue (integration)", () => {
 
 describe.skipIf(!enabled)("Library 7B-M2 catalogue — writes, concurrency and the template (integration)", () => {
   const run = `lc${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase().replace(/[^A-Z0-9]/g, "Q");
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
   let librarian: Ctx, teacher: Ctx;
@@ -202,13 +224,14 @@ describe.skipIf(!enabled)("Library 7B-M2 catalogue — writes, concurrency and t
 
   async function ctxFor(roleKey: string, suffix: string): Promise<Ctx> {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    const u = await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const u = own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
     const { token } = await m.createSession(u.id, { long: false });
     return (await m.validateSessionToken(token))!;
   }
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "library-m2-writes");
     [librarian, teacher] = await Promise.all([ctxFor("LIBRARIAN", "lib"), ctxFor("TEACHER", "teach")]);
     counterBefore = (await m.prisma.sequenceCounter.findUnique({ where: { key: KEY }, select: { value: true } }))?.value ?? null;
   }, 180_000);
@@ -216,23 +239,26 @@ describe.skipIf(!enabled)("Library 7B-M2 catalogue — writes, concurrency and t
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    const books = await prisma.libraryBook.findMany({ where: { categoryId: { in: categoryIds } }, select: { id: true } });
-    await prisma.libraryCopy.deleteMany({ where: { bookId: { in: books.map((b) => b.id) } } });
-    await prisma.libraryBook.deleteMany({ where: { id: { in: books.map((b) => b.id) } } });
-    await prisma.libraryCategory.deleteMany({ where: { id: { in: categoryIds } } });
-    if (counterBefore === null) await prisma.sequenceCounter.deleteMany({ where: { key: KEY } });
-    else await prisma.sequenceCounter.update({ where: { key: KEY }, data: { value: counterBefore } });
-    await prisma.$transaction(async (tx) => {
-      await m.lockSuperAdminGuard(tx);
-      await tx.user.deleteMany({ where: { username: { startsWith: run } } });
-    });
-    await prisma.$disconnect(); // last block in the file
+    try {
+      // The shared accession counter: a counter this run created (absent before) is removed by its exact key; one that
+      // existed goes back to the value read in beforeAll (as before this remediation).
+      if (counterBefore !== null) await prisma.sequenceCounter.update({ where: { key: KEY }, data: { value: counterBefore } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows (users, categories, books) and the rows that hang off them (copies, imported books
+      // of the run's categories). The run's users go under the Super Admin guard lock, as before.
+      const created = counterBefore === null ? await counterStep(db, [KEY]) : null;
+      const plan = await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) });
+      await protectedCleanup(db, ledger, created ? [...plan.steps, created] : plan.steps);
+    } finally {
+      await prisma.$disconnect(); // last block in the file
+    }
   }, 120_000);
 
   it("a library.read holder can't add, edit or withdraw copies, edit or remove books, or rename categories", async () => {
-    const cat = await m.createCategory(librarian, { name: `Maths ${run}` });
+    const cat = own("library_category", await m.createCategory(librarian, { name: `Maths ${run}` }));
     categoryIds.push(cat.id);
-    const b = await m.createBook(librarian, { title: `Algebra ${run}`, authors: "Synthetic", publisher: null, edition: null, publishedYear: null, isbn: null, language: null, callNo: null, categoryId: cat.id });
+    const b = own("library_book", await m.createBook(librarian, { title: `Algebra ${run}`, authors: "Synthetic", publisher: null, edition: null, publishedYear: null, isbn: null, language: null, callNo: null, categoryId: cat.id }));
     await m.addCopies(librarian, { bookId: b.id, accession: "MANUAL", numbers: [`M${tag}/1`], acquiredOn: null, source: "PURCHASE", price: null, count: undefined, accessionNos: undefined });
     const copy = (await m.getBook(teacher, b.id)).copies[0]!;
     const refused = [
@@ -256,7 +282,7 @@ describe.skipIf(!enabled)("Library 7B-M2 catalogue — writes, concurrency and t
   });
 
   it("two confirms of the same file at once: exactly one imports; the other is refused; nothing doubled", async () => {
-    const cat = await m.createCategory(librarian, { name: `Poetry ${run}` });
+    const cat = own("library_category", await m.createCategory(librarian, { name: `Poetry ${run}` }));
     categoryIds.push(cat.id);
     const H = [...m.IMPORT_HEADER];
     const row = (o: Partial<Record<(typeof m.IMPORT_HEADER)[number], string>>) => H.map((h) => o[h] ?? "");

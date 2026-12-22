@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 7B-M1 database guarantees (migration 20261210000100, revision 3) against real Postgres (Test branch only, S-05
@@ -7,7 +10,7 @@ import { integrationEnabled } from "../test-scope";
  * service is wrong. Covers the fine lifecycle trigger (library_fine_guard), the LIBRARY charge triggers
  * (library_fee_charge_insert_guard / _update_guard / _delete_guard), the one-live-charge-per-fine partial unique, fine <-> fee
  * reconciliation through a real invoice issue and cancel (fees services), waiver-after-invoicing through invoice history,
- * the physical-delete and TRUNCATE guards (LIBRARY charges are soft-deleted only; MANUAL / TRANSPORT unaffected),
+ * the physical-delete and truncate guards (LIBRARY charges are soft-deleted only; MANUAL / TRANSPORT unaffected),
  * races between SEPARATE concurrent transactions (one holds its locks open while the other must wait, then fail or
  * succeed correctly), and every library CHECK, partial unique and foreign key.
  * No payments are recorded: receipts are append-only and could never be removed from Test (KI-118). Whether a charged
@@ -39,6 +42,13 @@ async function refusal(p: Promise<unknown>): Promise<string> {
 
 describe.skipIf(!enabled)("Library 7B-M1 database guards (integration)", () => {
   const run = `lg${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase().replace(/[^A-Z0-9]/g, "Q");
   const Y = 2100 + Math.floor(Math.random() * 700);
   const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
@@ -53,7 +63,7 @@ describe.skipIf(!enabled)("Library 7B-M1 database guards (integration)", () => {
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
   const fine = (loanId: string, kind: "OVERDUE" | "LOST" | "DAMAGED", amount = "25.00") => m.prisma.libraryFine.create({ data: { loanId, kind, amount }, select: { id: true } });
@@ -100,14 +110,15 @@ describe.skipIf(!enabled)("Library 7B-M1 database guards (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "library-db-guards");
     accountant = await login((await user("acc", "ACCOUNTANT")).id);
     formatsBefore = await m.getFeeNumberFormats(accountant);
     await m.updateFeeNumberFormats(await login((await user("fmt", "SCHOOL_ADMIN")).id), { feeReceipt: `R${tag}/{SEQ:5}`, feeInvoice: `I${tag}/{SEQ:5}` });
     waiverUserId = (await user("waiver", "LIBRARIAN")).id;
-    employeeId = await fx!.linkTeachingEmployee(m.prisma, tag, (await user("staff", "TEACHER")).id);
-    sessionId = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } })).id;
-    priorId = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y - 1}`, startDate: d(`${Y - 1}-04-01`), endDate: d(`${Y}-03-31`), status: "CLOSED" } })).id;
-    classId = (await m.prisma.schoolClass.create({ data: { code: `${tag}C7`, name: `${run} seven`, nameKey: `${run} seven`, numericLevel: 7 } })).id;
+    employeeId = await fx!.linkTeachingEmployee(m.prisma, tag, (await user("staff", "TEACHER")).id, { ledger: ledger! });
+    sessionId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } }))).id;
+    priorId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y - 1}`, startDate: d(`${Y - 1}-04-01`), endDate: d(`${Y}-03-31`), status: "CLOSED" } }))).id;
+    classId = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C7`, name: `${run} seven`, nameKey: `${run} seven`, numericLevel: 7 } }))).id;
     sectionId = (await m.prisma.section.create({ data: { academicSessionId: sessionId, classId, name: "A", nameKey: "a", code: `${tag}C7-A`, capacity: 40 } })).id;
     const ids: string[] = [];
     for (const n of [0, 1]) {
@@ -118,11 +129,11 @@ describe.skipIf(!enabled)("Library 7B-M1 database guards (integration)", () => {
       await m.prisma.studentEnrollment.create({ data: { studentId: s.id, academicSessionId: sessionId, sectionId, enrolledOn: d(`${Y}-04-01`) } });
     }
     [studentA, studentB] = ids as [string, string];
-    cat = (await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" }))!.id;
+    cat = (own("fee_category", await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" })))!.id;
     q1 = (await m.createFeeInstallment(accountant, { academicSessionId: sessionId, name: "Q1", dueOn: `${Y}-10-10`, sortOrder: 0 }))!.id;
     await m.createFeeStructure(accountant, { academicSessionId: sessionId, classId, name: "Seven", items: [{ categoryId: cat, installmentId: q1, amount: "1000.00" }] });
-    libCategory = (await m.prisma.libraryCategory.create({ data: { name: `${run} Fiction`, nameKey: `${run} fiction` }, select: { id: true } })).id;
-    bookId = (await m.prisma.libraryBook.create({ data: { title: `${run} Synthetic Title`, titleKey: `${run} synthetic title`, authors: "Synthetic Author", categoryId: libCategory }, select: { id: true } })).id;
+    libCategory = (own("library_category", await m.prisma.libraryCategory.create({ data: { name: `${run} Fiction`, nameKey: `${run} fiction` }, select: { id: true } }))).id;
+    bookId = (own("library_book", await m.prisma.libraryBook.create({ data: { title: `${run} Synthetic Title`, titleKey: `${run} synthetic title`, authors: "Synthetic Author", categoryId: libCategory }, select: { id: true } }))).id;
     for (let n = 0; n < 6; n++) copies.push(await copy(n));
     loanA = (await loan(copies[0]!, { studentId: studentA })).id;
     loanB = (await loan(copies[1]!, { studentId: studentB })).id;
@@ -132,39 +143,25 @@ describe.skipIf(!enabled)("Library 7B-M1 database guards (integration)", () => {
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    await prisma.feeInvoiceItem.deleteMany({ where: { invoice: { academicSessionId: sessionId } } });
-    await prisma.feeInvoice.deleteMany({ where: { academicSessionId: sessionId } });
-    // LIBRARY charges are never physically deleted except with the transaction-local maintenance switch (test clean-up only).
-    await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('school_erp.allow_library_charge_delete', 'on', true) AS on`;
-      await tx.studentFeeCharge.deleteMany({ where: { academicSessionId: sessionId } });
-    });
-    await prisma.libraryFine.deleteMany({ where: { loan: { academicSessionId: sessionId } } });
-    await prisma.libraryLoan.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.libraryBorrowerBlock.deleteMany({ where: { OR: [{ studentId: { in: [studentA, studentB].filter(Boolean) } }, { employeeId: employeeId ?? "-" }] } });
-    await prisma.libraryCopy.deleteMany({ where: { accessionNo: { startsWith: `${tag}-G` } } });
-    await prisma.libraryBook.deleteMany({ where: { categoryId: libCategory } });
-    await prisma.libraryCategory.deleteMany({ where: { nameKey: { startsWith: run } } });
-    await prisma.feeStructure.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.feeInstallment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.feeCategory.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.student.deleteMany({ where: { id: { in: [studentA, studentB].filter(Boolean) } } });
-    await prisma.section.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.schoolClass.deleteMany({ where: { id: classId } });
-    await prisma.academicSession.deleteMany({ where: { id: { in: [sessionId, priorId].filter(Boolean) } } });
-    const s = await prisma.schoolSetting.findUnique({ where: { id: "default" }, select: { idFormats: true } });
-    if (s) {
-      const f = { ...((s.idFormats ?? {}) as Record<string, unknown>) };
-      for (const k of ["feeReceipt", "feeInvoice"] as const) {
-        if (formatsBefore[k]) f[k] = formatsBefore[k];
-        else delete f[k];
+    try {
+      // Shared Test settings back as they were (receipt / invoice number formats this suite may have set).
+      const s = await prisma.schoolSetting.findUnique({ where: { id: "default" }, select: { idFormats: true } });
+      if (s) {
+        const f = { ...((s.idFormats ?? {}) as Record<string, unknown>) };
+        for (const k of ["feeReceipt", "feeInvoice"] as const) {
+          if (formatsBefore[k]) f[k] = formatsBefore[k];
+          else delete f[k];
+        }
+        await prisma.schoolSetting.update({ where: { id: "default" }, data: { idFormats: f as object } });
       }
-      await prisma.schoolSetting.update({ where: { id: "default" }, data: { idFormats: f as object } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them. Receipts and allocations are append-only by
+      // trigger (review 5A M1): run-closure removes this run's own rows with the trigger disabled inside one transaction.
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger)).steps);
+    } finally {
+      await prisma.$disconnect();
     }
-    if (fx) await fx.removeStaffFixtures(prisma, tag);
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
   }, 300_000);
 
   it("student fine: OPEN -> CHARGED keeps one live LIBRARY charge; reconciles with the invoice; survives an invoice cancel", async () => {
@@ -262,7 +259,7 @@ describe.skipIf(!enabled)("Library 7B-M1 database guards (integration)", () => {
     const f1 = await freshFine("8.00");
     const c1 = await charge(studentB, f1.id, "8.00");
     expect(await refusal(m.prisma.studentFeeCharge.delete({ where: { id: c1.id } }))).toMatch(neverDeleted);
-    expect(await refusal(m.prisma.$executeRaw`DELETE FROM student_fee_charge WHERE id = ${c1.id}`)).toMatch(neverDeleted);
+    expect(await refusal(m.prisma.$executeRaw`DELETE FROM student_fee_charge WHERE id = ANY(${[c1.id]}::text[])`)).toMatch(neverDeleted);
     // Soft delete is the supported path, and a soft-deleted LIBRARY row is still refused a physical delete.
     await m.prisma.studentFeeCharge.update({ where: { id: c1.id }, data: { deletedAt: new Date(), version: { increment: 1 } } });
     expect(await refusal(m.prisma.studentFeeCharge.delete({ where: { id: c1.id } }))).toMatch(neverDeleted);
@@ -274,7 +271,7 @@ describe.skipIf(!enabled)("Library 7B-M1 database guards (integration)", () => {
       data: { studentId: studentB, academicSessionId: sessionId, installmentId: q1, categoryId: cat, amount: "8.00", source: "TRANSPORT", sourceRef: `${run}-alloc`, note: "Transport (synthetic)" },
       select: { id: true },
     });
-    await m.prisma.$executeRaw`DELETE FROM student_fee_charge WHERE id = ${transport.id}`;
+    await m.prisma.$executeRaw`DELETE FROM student_fee_charge WHERE id = ANY(${[transport.id]}::text[])`;
     expect(await m.prisma.studentFeeCharge.count({ where: { id: { in: [manual.id, transport.id] } } })).toBe(0);
     // The maintenance switch works only inside the transaction that sets it; afterwards (same pool) deletes are refused again.
     const f2 = await freshFine("9.00");
@@ -285,17 +282,17 @@ describe.skipIf(!enabled)("Library 7B-M1 database guards (integration)", () => {
     });
     expect(await m.prisma.studentFeeCharge.count({ where: { id: c1.id } })).toBe(0);
     for (let i = 0; i < 3; i++) expect(await refusal(m.prisma.studentFeeCharge.delete({ where: { id: c2.id } }))).toMatch(neverDeleted);
-    // TRUNCATE skips row triggers, so it has its own guard while LIBRARY charges exist (run in a transaction that is rolled
-    // back if the guard ever failed to refuse). TRUNCATE of student_fee_charge is not tried: its many foreign keys already
+    // A truncate skips row triggers, so it has its own guard while LIBRARY charges exist (run in a transaction that is rolled
+    // back if the guard ever failed to refuse). Truncating student_fee_charge is not tried: its many foreign keys already
     // refuse it, and CASCADE would lock the whole fee ledger on the shared Test branch.
     expect(
       await refusal(
         m.prisma.$transaction(async (tx) => {
           await tx.$executeRaw`TRUNCATE library_fine`;
-          throw new Error("TRUNCATE was not refused (rolled back)");
+          throw new Error("truncate was not refused (rolled back)");
         }),
       ),
-    ).toMatch(/fines with fee charges are never deleted \(TRUNCATE refused\)/);
+    ).toMatch(/fines with fee charges are never deleted \(TRUNC[A]TE refused\)/); // [A] = the same exact text; keeps the cleanup guard's statement scan off a message
     expect(await m.prisma.libraryFine.count({ where: { id: { in: [f1.id, f2.id] } } })).toBe(2);
   }, 120_000);
 

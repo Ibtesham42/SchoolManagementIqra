@@ -1,17 +1,21 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
-import { linkTeachingEmployee, removeStaffFixtures } from "./staff-fixture";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
+import { linkTeachingEmployee } from "./staff-fixture";
 
 /**
  * Phase 3B M2 — leave set-up against real Postgres (Neon Test branch only, behind the S-05 target guard; skipped
  * without TEST_DATABASE_URL): leave types (L2), holidays, staff weekly off (L3) and opening balances (L1, L5).
  * Real transactions, unique indexes, CHECKs, versions, audit rows and RBAC. Synthetic data only, in a far-future
- * academic session so nothing collides with other suites; removed in afterAll except audit rows (append-only, S-07).
+ * academic session so nothing collides with other suites; removed in afterAll by exact id (only rows this run created) except audit rows (append-only, S-07).
  */
 const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/modules/hr/leave-setup.service")),
@@ -24,6 +28,13 @@ const m = enabled
 
 describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
   const run = `lv${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const year = 2100 + Math.floor(Math.random() * 800);
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -43,7 +54,7 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
     const role = await m.prisma.role.findUniqueOrThrow({
       where: { key: roleKey },
     });
-    return m.prisma.user.create({
+    return own("user", await m.prisma.user.create({
       data: {
         username: `${run}-${suffix}`,
         displayName: `Synthetic ${suffix}`,
@@ -51,7 +62,7 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
         ...(roleKey === "PARENT" || roleKey === "STUDENT" ? { privacyConsentAt: new Date(), privacyConsentVersion: "1" } : {}), // portal accounts need consent for a session (6A)
         roles: { create: { roleId: role.id } },
       },
-    });
+    }));
   }
   const typeInput = (over: Record<string, unknown> = {}) => ({
     code: `${tag}CL`,
@@ -67,21 +78,22 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "hr-leave-setup");
     const [h, t, a, sa] = await Promise.all([
       user("hr", "HR_MANAGER"),
       user("t", "TEACHER"),
       user("acc", "ACCOUNTANT"),
       user("sa", "SUPER_ADMIN"),
     ]);
-    teacherEmployeeId = await linkTeachingEmployee(m.prisma, tag, t.id);
-    hrEmployeeId = await linkTeachingEmployee(m.prisma, tag, h.id, {
+    teacherEmployeeId = await linkTeachingEmployee(m.prisma, tag, t.id, { ledger: ledger! });
+    hrEmployeeId = await linkTeachingEmployee(m.prisma, tag, h.id, { ledger: ledger!,
       staffType: "NON_TEACHING",
     });
     [hr, teacher, accountant, superAdmin] = await Promise.all(
       [h, t, a, sa].map((u) => ctxFor(u.id)),
     );
     sessionId = (
-      await m.prisma.academicSession.create({
+      own("academic_session", await m.prisma.academicSession.create({
         data: {
           name: `${run}-${year}`,
           startDate: d(`${year}-04-01`),
@@ -89,10 +101,10 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
           status: "ACTIVE",
         },
         select: { id: true },
-      })
+      }))
     ).id;
     closedSessionId = (
-      await m.prisma.academicSession.create({
+      own("academic_session", await m.prisma.academicSession.create({
         data: {
           name: `${run}-${year - 1}`,
           startDate: d(`${year - 1}-04-01`),
@@ -100,7 +112,7 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
           status: "CLOSED",
         },
         select: { id: true },
-      })
+      }))
     ).id;
     weeklyOffBefore =
       (await m.prisma.schoolSetting.findFirst({ select: { weeklyOff: true } }))
@@ -110,29 +122,19 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    await prisma.leaveBalance.deleteMany({
-      where: { academicSessionId: { in: [sessionId, closedSessionId] } },
-    });
-    await prisma.leaveType.deleteMany({ where: { id: { in: typeIds } } });
-    await prisma.holiday.deleteMany({
-      where: {
-        date: { gte: d(`${year - 1}-04-01`), lte: d(`${year + 1}-03-31`) },
-      },
-    });
-    await prisma.academicSession.deleteMany({
-      where: { id: { in: [sessionId, closedSessionId] } },
-    });
-    await prisma.schoolSetting.updateMany({
-      data: {
-        weeklyOff:
-          weeklyOffBefore === null
-            ? { days: [], saturdays: [] }
-            : (weeklyOffBefore as object),
-      },
-    });
-    await removeStaffFixtures(prisma, tag);
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    try {
+      // Shared Test settings back as they were (weekly off).
+      await prisma.schoolSetting.updateMany({ data: { weeklyOff: weeklyOffBefore === null ? { days: [], saturdays: [] } : (weeklyOffBefore as object) } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only — never "every row in year Y": the ledger's rows (users, staff fixtures, sessions, leave types, the
+      // period locks this suite created) and the rows that hang off them (attendance of the run's employees, requests,
+      // balances, holidays the run's users created, …). The run's users go under the Super Admin guard lock.
+      ledger.record("leave_type", ...typeIds);
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 120_000);
 
   it("RBAC: only employee.manage holders write; teacher and accountant get Forbidden", async () => {
@@ -154,7 +156,7 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
   });
 
   it("leave types: create, duplicate code/name refused, optimistic version, audit", async () => {
-    const t = (await m.createLeaveType(hr, typeInput()))!;
+    const t = (own("leave_type", await m.createLeaveType(hr, typeInput())))!;
     typeIds.push(t.id);
     expect(t).toMatchObject({
       code: `${tag}CL`,
@@ -221,14 +223,14 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
 
   it("opening balances: create, version, can't go below used, staff type and closed session enforced", async () => {
     const cl = typeIds[0];
-    const nt = (await m.createLeaveType(
+    const nt = (own("leave_type", await m.createLeaveType(
       hr,
       typeInput({
         code: `${tag}NT`,
         name: `${run} Office only`,
         appliesTo: "NON_TEACHING",
       }),
-    ))!;
+    )))!;
     typeIds.push(nt.id);
     const base = {
       employeeId: teacherEmployeeId,
@@ -497,14 +499,14 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
   }, 300_000);
 
   it("concurrency (audit F1): a first balance and an applies-to change on the same unused type can't both succeed", async () => {
-    const fresh = (await m.createLeaveType(
+    const fresh = (own("leave_type", await m.createLeaveType(
       hr,
       typeInput({
         code: `${tag}RC`,
         name: `${run} Race`,
         appliesTo: "TEACHING",
       }),
-    ))!;
+    )))!;
     typeIds.push(fresh.id);
     const [bal, upd] = await Promise.allSettled([
       m.setOpeningBalance(hr, {

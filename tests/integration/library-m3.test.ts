@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { discoverIds, protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 7B-M3 / M4 against real Postgres (Test branch only, S-05 guard). PHASE_7_PLAN 7B-M3 / M4 acceptance:
@@ -15,6 +18,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/format")),
   ...(await import("@/modules/fees/setup.service")),
@@ -31,6 +35,13 @@ const fx = enabled ? await import("./staff-fixture") : null;
 
 describe.skipIf(!enabled)("Library 7B-M3 desk and 7B-M4 fines (integration)", () => {
   const run = `ld${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase().replace(/[^A-Z0-9]/g, "Q");
   const Y = 2100 + Math.floor(Math.random() * 700);
   const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
@@ -45,7 +56,7 @@ describe.skipIf(!enabled)("Library 7B-M3 desk and 7B-M4 fines (integration)", ()
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
   /** New copies of the suite's book with legacy accession numbers `${tag}-G<n>` (price optional). */
@@ -66,6 +77,7 @@ describe.skipIf(!enabled)("Library 7B-M3 desk and 7B-M4 fines (integration)", ()
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "library-m3");
     libraryCategoryExisted = (await m.prisma.feeCategory.count({ where: { code: "LIBRARY" } })) > 0;
     const s = await m.prisma.schoolSetting.findUniqueOrThrow({ where: { id: "default" }, select: { currentAcademicSessionId: true, features: true, timezone: true } });
     settingBefore = { currentAcademicSessionId: s.currentAcademicSessionId, library: (s.features as Record<string, unknown> | null)?.library };
@@ -75,10 +87,10 @@ describe.skipIf(!enabled)("Library 7B-M3 desk and 7B-M4 fines (integration)", ()
     teacher = await login((await user("teach", "TEACHER")).id);
     accountant = await login((await user("acc", "ACCOUNTANT")).id);
     const staffUser = await user("staff", "TEACHER");
-    employeeId = await fx!.linkTeachingEmployee(m.prisma, tag, staffUser.id);
+    employeeId = await fx!.linkTeachingEmployee(m.prisma, tag, staffUser.id, { ledger: ledger! });
 
-    sessionId = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } })).id;
-    classId = (await m.prisma.schoolClass.create({ data: { code: `${tag}L6`, name: `${run} six`, nameKey: `${run} six`, numericLevel: 6 } })).id;
+    sessionId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } }))).id;
+    classId = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}L6`, name: `${run} six`, nameKey: `${run} six`, numericLevel: 6 } }))).id;
     const sectionId = (await m.prisma.section.create({ data: { academicSessionId: sessionId, classId, name: "A", nameKey: "a", code: `${tag}L6-A`, capacity: 40 } })).id;
     for (let n = 0; n < 6; n++) {
       const st = await m.prisma.student.create({
@@ -87,13 +99,13 @@ describe.skipIf(!enabled)("Library 7B-M3 desk and 7B-M4 fines (integration)", ()
       students.push(st.id);
       await m.prisma.studentEnrollment.create({ data: { studentId: st.id, academicSessionId: sessionId, sectionId, enrolledOn: d(`${Y}-04-01`) } });
     }
-    const tui = (await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" }))!.id;
+    const tui = (own("fee_category", await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" })))!.id;
     q1 = (await m.createFeeInstallment(accountant, { academicSessionId: sessionId, name: "Q1", dueOn: `${Y}-04-10`, sortOrder: 0 }))!.id;
     q2 = (await m.createFeeInstallment(accountant, { academicSessionId: sessionId, name: "Q2", dueOn: `${Y}-10-10`, sortOrder: 1 }))!.id;
     await m.createFeeStructure(accountant, { academicSessionId: sessionId, classId, name: "Six", items: [q1, q2].map((installmentId) => ({ categoryId: tui, installmentId, amount: "1000.00" })) });
 
-    categoryId = (await m.createCategory(librarian, { name: `Desk ${run}` })).id;
-    bookId = (await m.createBook(librarian, { title: `Desk Book ${run}`, authors: "Synthetic Author", publisher: null, edition: null, publishedYear: null, isbn: null, language: null, callNo: null, categoryId })).id;
+    categoryId = (own("library_category", await m.createCategory(librarian, { name: `Desk ${run}` }))).id;
+    bookId = (own("library_book", await m.createBook(librarian, { title: `Desk Book ${run}`, authors: "Synthetic Author", publisher: null, edition: null, publishedYear: null, isbn: null, language: null, callNo: null, categoryId }))).id;
     // The desk lends in the school's CURRENT session: point it at this suite's session (restored in afterAll).
     await m.prisma.schoolSetting.update({ where: { id: "default" }, data: { currentAcademicSessionId: sessionId } });
   }, 300_000);
@@ -101,40 +113,26 @@ describe.skipIf(!enabled)("Library 7B-M3 desk and 7B-M4 fines (integration)", ()
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    // Restore only what beforeAll actually read: a setup that failed earlier must not write defaults over real settings (KI-118 follow-up).
-    if (settingBefore) {
-      const s = await prisma.schoolSetting.findUnique({ where: { id: "default" }, select: { features: true } });
-      const features = { ...((s?.features ?? {}) as Record<string, unknown>) };
-      if (settingBefore.library === undefined) delete features.library;
-      else features.library = settingBefore.library;
-      await prisma.schoolSetting.update({ where: { id: "default" }, data: { currentAcademicSessionId: settingBefore.currentAcademicSessionId, features: features as object } });
+    try {
+      // Restore only what beforeAll actually read: a setup that failed earlier must not write defaults over real settings (KI-118 follow-up).
+      if (settingBefore) {
+        const s = await prisma.schoolSetting.findUnique({ where: { id: "default" }, select: { features: true } });
+        const features = { ...((s?.features ?? {}) as Record<string, unknown>) };
+        if (settingBefore.library === undefined) delete features.library;
+        else features.library = settingBefore.library;
+        await prisma.schoolSetting.update({ where: { id: "default" }, data: { currentAcademicSessionId: settingBefore.currentAcademicSessionId, features: features as object } });
+      }
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // The LIBRARY system head: removed only if this run created it (absent when beforeAll looked; exact code, created after
+      // the run started); the charges that use it are this run's and are planned with it.
+      if (!libraryCategoryExisted) ledger.record("fee_category", ...(await discoverIds(db, ledger, "fee_category", [{ column: "code", in: ["LIBRARY"] }])));
+      // Exact ids only: the ledger's rows and the rows that hang off them (library charges with the maintenance switch inside
+      // one transaction, fines, loans, copies, books, fee rows, staff fixtures, …).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
     }
-    await prisma.feeInvoiceItem.deleteMany({ where: { invoice: { academicSessionId: sessionId } } });
-    await prisma.feeInvoice.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('school_erp.allow_library_charge_delete', 'on', true) AS on`;
-      await tx.studentFeeCharge.deleteMany({ where: { academicSessionId: sessionId } });
-    });
-    await prisma.libraryFine.deleteMany({ where: { loan: { academicSessionId: sessionId } } });
-    await prisma.libraryLoan.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.libraryBorrowerBlock.deleteMany({ where: { OR: [{ studentId: { in: students } }, { employeeId }] } });
-    await prisma.libraryCopy.deleteMany({ where: { bookId } });
-    await prisma.libraryBook.deleteMany({ where: { id: bookId } });
-    await prisma.libraryCategory.deleteMany({ where: { id: categoryId } });
-    await prisma.feeStructure.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.feeInstallment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.feeCategory.deleteMany({ where: { code: { startsWith: tag } } });
-    if (!libraryCategoryExisted && (await prisma.studentFeeCharge.count({ where: { category: { code: "LIBRARY" } } })) === 0 && (await prisma.feeInvoiceItem.count({ where: { category: { code: "LIBRARY" } } })) === 0) {
-      await prisma.feeCategory.deleteMany({ where: { code: "LIBRARY" } });
-    }
-    await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.student.deleteMany({ where: { id: { in: students } } });
-    await prisma.section.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.schoolClass.deleteMany({ where: { id: classId } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    if (fx) await fx.removeStaffFixtures(prisma, tag);
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
   }, 300_000);
 
   it("RBAC: library.read (Teacher) and non-holders (Accountant) are refused at the desk; no rules yet → issue refused", async () => {
@@ -317,8 +315,8 @@ describe.skipIf(!enabled)("Library 7B-M3 desk and 7B-M4 fines (integration)", ()
   it("review M-2 / L-3: a desk-only user can't charge less than a lost copy's price; a fine already on fees isn't posted twice", async () => {
     // A synthetic role holding only library.issue (ALL) — the desk without library.manage. Removed with its users.
     const perm = await m.prisma.permission.findUniqueOrThrow({ where: { key: "library.issue" }, select: { id: true } });
-    const role = await m.prisma.role.create({ data: { key: `${run.toUpperCase()}_DESK`, name: `Desk only ${run}`, permissions: { create: { permissionId: perm.id, scope: "ALL" } } } });
-    const deskUser = await m.prisma.user.create({ data: { username: `${run}-desk`, displayName: "Synthetic desk", passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const role = own("role", await m.prisma.role.create({ data: { key: `${run.toUpperCase()}_DESK`, name: `Desk only ${run}`, permissions: { create: { permissionId: perm.id, scope: "ALL" } } } }));
+    const deskUser = own("user", await m.prisma.user.create({ data: { username: `${run}-desk`, displayName: "Synthetic desk", passwordHash: "x", roles: { create: { roleId: role.id } } } }));
     const desk = await login(deskUser.id);
     try {
       // Q1 and Q2 are invoiced for the class by now: a fresh Q3 gives the charge an un-invoiced installment.

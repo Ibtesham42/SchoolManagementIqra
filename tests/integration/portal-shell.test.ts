@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 import { FIXTURE_DOB, freeFixtureYear } from "./fixture-year";
 
 /**
@@ -16,6 +19,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/auth/password")),
   ...(await import("@/lib/errors")),
@@ -32,6 +36,13 @@ const FIXTURE_YEAR = enabled ? await freeFixtureYear(m.prisma, 1) : 2000;
 
 describe.skipIf(!enabled)("portal shell (integration)", () => {
   const run = `ps${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const year = FIXTURE_YEAR; // a free past year on Test (fixture-year.ts)
   const sessionName = `${year}-${String((year + 1) % 100).padStart(2, "0")}`;
@@ -51,10 +62,14 @@ describe.skipIf(!enabled)("portal shell (integration)", () => {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
     // One account per guardian (user_guardian_id_key): each case starts with a fresh one, so drop this run's earlier one.
     if (data.guardianId) {
-      await m.prisma.session.deleteMany({ where: { user: { guardianId: data.guardianId, username: { startsWith: run } } } });
-      await m.prisma.user.deleteMany({ where: { guardianId: data.guardianId, username: { startsWith: run } } });
+      // Exact ids: this run's own accounts (ledger) that hold this guardian link.
+      const earlier = (await m.prisma.user.findMany({ where: { id: { in: ledger!.ids("user") }, guardianId: data.guardianId }, select: { id: true } })).map((x) => x.id);
+      if (earlier.length) {
+        await m.prisma.session.deleteMany({ where: { userId: { in: earlier } } });
+        await m.prisma.user.deleteMany({ where: { id: { in: earlier } } });
+      }
     }
-    const u = await m.prisma.user.create({
+    const u = own("user", await m.prisma.user.create({
       data: {
         username: `${run}-${suffix}`,
         displayName: `Synthetic ${suffix}`,
@@ -66,7 +81,7 @@ describe.skipIf(!enabled)("portal shell (integration)", () => {
         privacyConsentVersion: roleKey === "PARENT" || roleKey === "STUDENT" ? "1" : null,
         roles: { create: { roleId: role.id } },
       },
-    });
+    }));
     userIds.push(u.id);
     return u;
   }
@@ -84,11 +99,12 @@ describe.skipIf(!enabled)("portal shell (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "portal-shell");
     const [root, pr, ao] = await Promise.all([user("root", "SUPER_ADMIN"), user("pr", "PRINCIPAL"), user("ao", "ADMISSION_OFFICER")]);
     [admin, principal, officer] = await Promise.all([root, pr, ao].map(async (u) => (await m.validateSessionToken(await tokenFor(u.id)))!));
-    sessionId = (await m.createAcademicSession(admin, { name: sessionName, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` })).id;
+    sessionId = (own("academic_session", await m.createAcademicSession(admin, { name: sessionName, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` }))).id;
     await m.changeAcademicSessionStatus(admin, sessionId, "ACTIVE");
-    classId = (await m.createClass(admin, { code: `${tag}-P`, name: `${run} Class P`, numericLevel: 5, displayOrder: 0, defaultSectionCapacity: null }))!.id;
+    classId = (own("school_class", await m.createClass(admin, { code: `${tag}-P`, name: `${run} Class P`, numericLevel: 5, displayOrder: 0, defaultSectionCapacity: null })))!.id;
     sectionA = (await m.createSectionsBulk(admin, { academicSessionId: sessionId, classId, names: ["A"], capacity: 40 }))[0].id;
     for (const name of ["Asha", "Bina"]) {
       const r = await admit(name);
@@ -100,9 +116,17 @@ describe.skipIf(!enabled)("portal shell (integration)", () => {
   }, 120_000);
 
   afterAll(async () => {
-    if (!enabled) return;
-    await m.prisma.session.deleteMany({ where: { userId: { in: userIds } } });
-  });
+    const { prisma } = m;
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
+  }, 120_000);
 
   it("resolves a guardian's children once per request and shows an own child's profile", async () => {
     const parent = await user("parentA", "PARENT", { guardianId: guardians.Asha });

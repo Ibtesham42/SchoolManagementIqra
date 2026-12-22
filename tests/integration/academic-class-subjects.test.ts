@@ -1,10 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 4A-M2 class subjects against real Postgres (Neon Test branch only, behind the S-05 target guard; skipped
  * without TEST_DATABASE_URL). Real session / class / subject locks, uniqueness, versions, composite FKs and audit rows.
- * Synthetic data only, in far-future sessions; removed in afterAll except audit rows (append-only, S-07).
+ * Synthetic data only, in far-future sessions; removed in afterAll by exact id (only rows this run created) except audit rows (append-only, S-07).
  */
 const enabled = integrationEnabled();
 
@@ -19,6 +22,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("academic class subjects (integration)", () => {
   const run = `cs${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const Y = 2100 + Math.floor(Math.random() * 700);
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -28,33 +38,31 @@ describe.skipIf(!enabled)("academic class subjects (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "academic-class-subjects");
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: "SCHOOL_ADMIN" } });
-    const u = await m.prisma.user.create({ data: { username: `${run}-admin`, displayName: "Synthetic admin", passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const u = own("user", await m.prisma.user.create({ data: { username: `${run}-admin`, displayName: "Synthetic admin", passwordHash: "x", roles: { create: { roleId: role.id } } } }));
     admin = (await m.validateSessionToken((await m.createSession(u.id, { long: false })).token))!;
     const session = async (y: number, status: "ACTIVE" | "PLANNED" | "CLOSED") =>
-      (await m.prisma.academicSession.create({ data: { name: `${run}-${y}`, startDate: new Date(`${y}-04-01`), endDate: new Date(`${y + 1}-03-31`), status } })).id;
+      (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${y}`, startDate: new Date(`${y}-04-01`), endDate: new Date(`${y + 1}-03-31`), status } }))).id;
     [s1, s2, closed] = [await session(Y, "ACTIVE"), await session(Y + 1, "PLANNED"), await session(Y + 2, "CLOSED")];
-    classId = (await m.prisma.schoolClass.create({ data: { code: `${tag}C6`, name: `${run} six`, nameKey: `${run} six`, numericLevel: 6 } })).id;
-    inactiveClass = (await m.prisma.schoolClass.create({ data: { code: `${tag}C7`, name: `${run} seven`, nameKey: `${run} seven`, numericLevel: 7, isActive: false } })).id;
+    classId = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C6`, name: `${run} six`, nameKey: `${run} six`, numericLevel: 6 } }))).id;
+    inactiveClass = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C7`, name: `${run} seven`, nameKey: `${run} seven`, numericLevel: 7, isActive: false } }))).id;
     const subj = async (c: string, active = true) =>
-      (await m.prisma.subject.create({ data: { code: `${tag}${c}`, name: `${run} ${c}`, nameKey: `${run} ${c}`.toLowerCase(), isActive: active } })).id;
+      (own("subject", await m.prisma.subject.create({ data: { code: `${tag}${c}`, name: `${run} ${c}`, nameKey: `${run} ${c}`.toLowerCase(), isActive: active } }))).id;
     [math, eng, art, old] = [await subj("MAT"), await subj("ENG"), await subj("ART"), await subj("OLD", false)];
   }, 120_000);
 
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    const sessions = [s1, s2, closed].filter(Boolean);
-    await prisma.studentSubject.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.student.deleteMany({ where: { studentCode: { startsWith: tag } } });
-    await prisma.section.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.classSubject.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.subject.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.schoolClass.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.academicSession.deleteMany({ where: { id: { in: sessions } } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger)).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 120_000);
 
   it("adds active subjects in order; refuses duplicates, inactive subjects, inactive classes and closed sessions", async () => {

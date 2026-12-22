@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 6C-M2 — in-app notifications against the real database (PHASE_6_PLAN.md §6 6C-M2). PENDING until KI-059.
@@ -13,6 +16,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/lib/format")),
@@ -26,6 +30,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("notifications (integration)", () => {
   const run = `ntf${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
   let teacher: Ctx, admin: Ctx, parent: Ctx, blockedParentId: string, pendingParentId: string;
@@ -37,14 +48,14 @@ describe.skipIf(!enabled)("notifications (integration)", () => {
 
   async function staff(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    const u = await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const u = own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
     return (await m.validateSessionToken((await m.createSession(u.id, { long: false })).token))!;
   }
   async function guardianWithAccount(suffix: string, opts: { activated: boolean; portalAccess: boolean }) {
     const g = await m.prisma.guardian.create({ data: { name: `Synthetic Guardian ${suffix}`, phone: `108${String(Date.now() % 1e6).padStart(6, "0")}${suffix.length}` } });
     await m.prisma.studentGuardian.create({ data: { studentId, guardianId: g.id, relation: "MOTHER", portalAccess: opts.portalAccess } });
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: "PARENT" } });
-    const u = await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", guardianId: g.id, privacyConsentAt: opts.activated ? new Date() : null, privacyConsentVersion: opts.activated ? "1" : null, roles: { create: { roleId: role.id } } } });
+    const u = own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", guardianId: g.id, privacyConsentAt: opts.activated ? new Date() : null, privacyConsentVersion: opts.activated ? "1" : null, roles: { create: { roleId: role.id } } } }));
     runGuardians.push(g.id);
     return { guardianId: g.id, userId: u.id };
   }
@@ -54,6 +65,7 @@ describe.skipIf(!enabled)("notifications (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "notifications");
     [teacher, admin] = await Promise.all([staff("ct", "CLASS_TEACHER"), staff("sa", "SCHOOL_ADMIN")]);
     const s = await m.prisma.schoolSetting.findFirst({ select: { studentWeeklyOff: true, timezone: true } });
     weeklyBefore = s?.studentWeeklyOff ?? null;
@@ -61,8 +73,8 @@ describe.skipIf(!enabled)("notifications (integration)", () => {
     today = m.todayInTimeZone(s?.timezone ?? undefined);
     yesterday = shift(today, -1);
     // A session around TODAY (absence alerts are same-day only). No holiday is created on these dates.
-    sessionId = (await m.prisma.academicSession.create({ data: { name: `${run}-now`, startDate: d(shift(today, -30)), endDate: d(shift(today, 300)), status: "ACTIVE" } })).id;
-    const cls = (await m.prisma.schoolClass.create({ data: { code: `${tag}N1`, name: `${run} one`, nameKey: `${run} one`, numericLevel: 1 } })).id;
+    sessionId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-now`, startDate: d(shift(today, -30)), endDate: d(shift(today, 300)), status: "ACTIVE" } }))).id;
+    const cls = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}N1`, name: `${run} one`, nameKey: `${run} one`, numericLevel: 1 } }))).id;
     sectionId = (await m.prisma.section.create({ data: { academicSessionId: sessionId, classId: cls, name: "A", nameKey: "a", code: `${tag}N1-A`, capacity: 40, classTeacherId: teacher.userId } })).id;
     const st = await m.prisma.student.create({
       data: { studentCode: `${tag}-STU-1`, admissionNo: `${tag}-ADM-1`, firstName: "Synthia", fullName: "Synthia Example", fullNameNormalized: "synthia example", dob: d("2018-06-01"), gender: "OTHER", admissionDate: d(shift(today, -30)), admittedSessionId: sessionId },
@@ -79,21 +91,17 @@ describe.skipIf(!enabled)("notifications (integration)", () => {
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    await prisma.notification.deleteMany({ where: { user: { username: { startsWith: run } } } });
-    await prisma.studentAttendance.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.studentGuardian.deleteMany({ where: { studentId } });
-    await prisma.student.deleteMany({ where: { studentCode: { startsWith: tag } } });
-    await prisma.section.deleteMany({ where: { academicSessionId: sessionId } });
-    // after the sections: a section names the class teacher (section_class_teacher_id_fkey)
-    await prisma.session.deleteMany({ where: { user: { username: { startsWith: run } } } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    // only this run's guardians, after their accounts (user_guardian_id_fkey); never other suites' leftovers
-    await prisma.guardian.deleteMany({ where: { id: { in: runGuardians } } });
-    await prisma.schoolClass.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    await prisma.schoolSetting.updateMany({ data: { studentWeeklyOff: weeklyBefore === null ? { days: [], saturdays: [] } : (weeklyBefore as object) } });
-    await prisma.$disconnect();
+    try {
+      // Shared Test settings back as they were (student weekly off).
+      await prisma.schoolSetting.updateMany({ data: { studentWeeklyOff: weeklyBefore === null ? { days: [], saturdays: [] } : (weeklyBefore as object) } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only — never "every holiday in year Y": the ledger's rows and the rows that hang off them (attendance,
+      // enrollments, holidays the run's users created, notifications, guardians created in this run, sessions, …).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 180_000);
 
   it("a rolled-back save sends nothing", async () => {
@@ -155,7 +163,8 @@ describe.skipIf(!enabled)("notifications (integration)", () => {
   it("fan-out of 1,200 rows is batched and idempotent; invalid links are dropped", async () => {
     const users = Array.from({ length: 1200 }, (_, i) => ({ username: `${run}-fan-${i}`, displayName: "Synthetic fan", passwordHash: "x" }));
     await m.prisma.user.createMany({ data: users });
-    const ids = (await m.prisma.user.findMany({ where: { username: { startsWith: `${run}-fan-` } }, select: { id: true } })).map((u) => u.id);
+    const ids = (await m.prisma.user.findMany({ where: { username: { in: users.map((u) => u.username) } }, select: { id: true } })).map((u) => u.id);
+    ledger!.record("user", ...ids); // exact ids of the 1,200 synthetic accounts, for the cleanup
     const drafts = ids.map((userId) => ({ userId, type: "notice.published" as const, title: "t", body: "b", link: "/portal/notices/x1", dedupeKey: `notice:${run}` }));
     expect(await m.deliver(drafts)).toBe(1200);
     expect(await m.deliver(drafts)).toBe(0);

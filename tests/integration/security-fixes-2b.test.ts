@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { absentCounterKeys, counterStep, protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 import { FIXTURE_DOB, freeFixtureYear } from "./fixture-year";
 
 /**
@@ -17,6 +20,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/auth/password")),
   ...(await import("@/lib/errors")),
@@ -33,6 +37,15 @@ const FIXTURE_YEAR = enabled ? await freeFixtureYear(m.prisma, 1) : 2000;
 
 describe.skipIf(!enabled)("Phase 2B security fixes (integration)", () => {
   const run = `sf${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Sequence-counter keys that did not exist before this run (read in beforeAll). */
+  let createdCounters: string[] = [];
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const year = FIXTURE_YEAR; // a free past year on Test (fixture-year.ts)
   const sessionName = `${year}-${String((year + 1) % 100).padStart(2, "0")}`;
@@ -51,7 +64,7 @@ describe.skipIf(!enabled)("Phase 2B security fixes (integration)", () => {
   async function user(suffix: string, roleKey: string, password = "x") {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
     const passwordHash = password === "x" ? "x" : await m.hashPassword(password);
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash, roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash, roles: { create: { roleId: role.id } } } }));
   }
   const v = async (id: string) => (await m.prisma.admissionApplication.findUniqueOrThrow({ where: { id }, select: { version: true } })).version;
   const sv = async (id: string) => (await m.prisma.section.findUniqueOrThrow({ where: { id }, select: { version: true } })).version;
@@ -66,6 +79,9 @@ describe.skipIf(!enabled)("Phase 2B security fixes (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "security-fixes-2b");
+    // Counters this run may create; only keys absent now may be removed afterwards (a counter is never lowered).
+    createdCounters = await absentCounterKeys(prismaRunner(m.prisma), [`student_id:${year}`, `admission_no:${year}`, `application_no:${sessionName}`]);
     const u = {
       root: await user("root", "SUPER_ADMIN"),
       admin: await user("adm", "SCHOOL_ADMIN"),
@@ -78,11 +94,11 @@ describe.skipIf(!enabled)("Phase 2B security fixes (integration)", () => {
     [ctId, ct2Id] = [u.ct.id, u.ct2.id];
     // H4 (Phase 3A M3b): class teachers need a linked ACTIVE, TEACHING employee.
     const { linkTeachingEmployee } = await import("./staff-fixture");
-    for (const id of [ctId, ct2Id]) await linkTeachingEmployee(m.prisma, tag, id);
+    for (const id of [ctId, ct2Id]) await linkTeachingEmployee(m.prisma, tag, id, { ledger: ledger! });
     [root, admin, admin2, principal, officer, ct, ct2] = await Promise.all([u.root, u.admin, u.admin2, u.principal, u.officer, u.ct, u.ct2].map((x) => ctxFor(x.id)));
-    sessionId = (await m.createAcademicSession(root, { name: sessionName, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` })).id;
+    sessionId = (own("academic_session", await m.createAcademicSession(root, { name: sessionName, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` }))).id;
     await m.changeAcademicSessionStatus(root, sessionId, "ACTIVE");
-    classId = (await m.createClass(root, { code: `${tag}-K`, name: `${run} Class K`, numericLevel: 4, displayOrder: 0, defaultSectionCapacity: null }))!.id;
+    classId = (own("school_class", await m.createClass(root, { code: `${tag}-K`, name: `${run} Class K`, numericLevel: 4, displayOrder: 0, defaultSectionCapacity: null })))!.id;
     const [a, b, c] = await m.createSectionsBulk(root, { academicSessionId: sessionId, classId, names: ["A", "B", "C"], capacity: 40 });
     [secA, secB, secC] = [a.id, b.id, c.id];
     await m.assignClassTeacher(root, { id: secA, version: 1, userId: ctId });
@@ -102,21 +118,15 @@ describe.skipIf(!enabled)("Phase 2B security fixes (integration)", () => {
 
   afterAll(async () => {
     const { prisma } = m;
-    await (await import("./staff-fixture")).removeStaffFixtures(prisma, tag);
-    if (!sessionId) return void (await prisma.user.deleteMany({ where: { username: { startsWith: run } } }), await prisma.$disconnect());
-    const studentIds = (await prisma.student.findMany({ where: { admittedSessionId: sessionId }, select: { id: true } })).map((s) => s.id);
-    const guardianIds = [...new Set((await prisma.studentGuardian.findMany({ where: { studentId: { in: studentIds } }, select: { guardianId: true } })).map((g) => g.guardianId))];
-    await prisma.admissionApplication.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.studentGuardian.deleteMany({ where: { studentId: { in: studentIds } } });
-    await prisma.student.deleteMany({ where: { admittedSessionId: sessionId } });
-    await prisma.guardian.deleteMany({ where: { id: { in: guardianIds }, students: { none: {} }, applicantLinks: { none: {} } } });
-    await prisma.sequenceCounter.deleteMany({ where: { key: { in: [`student_id:${year}`, `admission_no:${year}`, `application_no:${sessionName}`] } } });
-    await prisma.section.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.schoolClass.deleteMany({ where: { id: classId } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run).
+      await protectedCleanup(db, ledger, [...(await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps, await counterStep(db, createdCounters)]);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 180_000);
 
   it("S-13: a class teacher can't change a guardian shared with a student outside their section; School Admin can", async () => {

@@ -1,5 +1,8 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 import { FIXTURE_DOB, freeFixtureYear } from "./fixture-year";
 
 /**
@@ -14,6 +17,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/lib/storage/driver")),
@@ -30,6 +34,13 @@ const FIXTURE_YEAR = enabled ? await freeFixtureYear(m.prisma, 2) : 2000;
 
 describe.skipIf(!enabled)("portal report cards and homework (integration)", () => {
   const run = `p6m2${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const year = FIXTURE_YEAR; // a free past year on Test (fixture-year.ts)
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -45,12 +56,12 @@ describe.skipIf(!enabled)("portal report cards and homework (integration)", () =
 
   async function staff(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    const u = await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const u = own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
     return (await m.validateSessionToken((await m.createSession(u.id, { long: false })).token))!;
   }
   async function parentOf(suffix: string, guardianId: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: "PARENT" } });
-    const u = await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", privacyConsentAt: new Date(), privacyConsentVersion: "1", guardianId, roles: { create: { roleId: role.id } } } });
+    const u = own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", privacyConsentAt: new Date(), privacyConsentVersion: "1", guardianId, roles: { create: { roleId: role.id } } } }));
     return (await m.validateSessionToken((await m.createSession(u.id, { long: false })).token))!;
   }
   const appVersion = async (id: string) => (await m.prisma.admissionApplication.findUniqueOrThrow({ where: { id }, select: { version: true } })).version;
@@ -93,14 +104,15 @@ describe.skipIf(!enabled)("portal report cards and homework (integration)", () =
     // admission-documents): tests never write into the app's private storage folder.
     m.setStorageDriverForTests(new m.MemoryDriver());
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "portal-6b-m2");
     [root, principal, officer] = await Promise.all([staff("root", "SUPER_ADMIN"), staff("pr", "PRINCIPAL"), staff("ao", "ADMISSION_OFFICER")]);
-    sessionId = (await m.createAcademicSession(root, { name: `${year}-${String((year + 1) % 100).padStart(2, "0")}`, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` })).id;
+    sessionId = (own("academic_session", await m.createAcademicSession(root, { name: `${year}-${String((year + 1) % 100).padStart(2, "0")}`, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` }))).id;
     await m.changeAcademicSessionStatus(root, sessionId, "ACTIVE");
-    classId = (await m.createClass(root, { code: `${tag}-R`, name: `${run} Class R`, numericLevel: 4, displayOrder: 0, defaultSectionCapacity: null }))!.id;
+    classId = (own("school_class", await m.createClass(root, { code: `${tag}-R`, name: `${run} Class R`, numericLevel: 4, displayOrder: 0, defaultSectionCapacity: null })))!.id;
     [sectionA, sectionB] = (await m.createSectionsBulk(root, { academicSessionId: sessionId, classId, names: ["A", "B"], capacity: 40 })).map((s) => s.id);
-    const subject = await m.prisma.subject.create({ data: { code: `${tag}SUB`, name: `${run} Subject`, nameKey: `${run} subject` } });
+    const subject = own("subject", await m.prisma.subject.create({ data: { code: `${tag}SUB`, name: `${run} Subject`, nameKey: `${run} subject` } }));
     classSubjectId = (await m.prisma.classSubject.create({ data: { academicSessionId: sessionId, classId, subjectId: subject.id } })).id;
-    scaleId = (await m.prisma.gradeScale.create({ data: { name: `${run} Scale`, nameKey: `${run} scale` } })).id;
+    scaleId = (own("grade_scale", await m.prisma.gradeScale.create({ data: { name: `${run} Scale`, nameKey: `${run} scale` } }))).id;
     kid.A = await admit("Anya", sectionA);
     kid.B = await admit("Bhavna", sectionB);
     kid.L = await admit("Lina", sectionA);
@@ -115,6 +127,20 @@ describe.skipIf(!enabled)("portal report cards and homework (integration)", () =
     hw.old = await homework(sectionA, "Long past", `${year}-09-01`, { file: true });
     hw.deleted = await homework(sectionA, "Deleted", `${year}-10-20`, { file: true, deleted: true });
   }, 180_000);
+
+  afterAll(async () => {
+    const { prisma } = m;
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only (this suite used to leave its rows on Test): the ledger's rows and the rows that hang off them —
+      // applications, students, guardians created in this run, family accounts, sessions, … Counters stay.
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
+  }, 300_000);
 
   it("report cards: published only; another family's real id is the same 404 as a missing one", async () => {
     const list = await m.listPortalReportCards(parentA, kid.A.studentId, window);
@@ -153,7 +179,7 @@ describe.skipIf(!enabled)("portal report cards and homework (integration)", () =
     const parentL = await parentOf("pl", kid.L.guardianId);
     await expect(m.readPortalHomeworkAttachment(parentL, hw.own, window)).rejects.toThrow("Not found.");
     // Promotion: B's homework of the old session is refused once B's current enrollment is in the new session.
-    const next = (await m.createAcademicSession(root, { name: `${year + 1}-${String((year + 2) % 100).padStart(2, "0")}`, startDate: `${year + 1}-04-01`, endDate: `${year + 2}-03-31` })).id;
+    const next = (own("academic_session", await m.createAcademicSession(root, { name: `${year + 1}-${String((year + 2) % 100).padStart(2, "0")}`, startDate: `${year + 1}-04-01`, endDate: `${year + 2}-03-31` }))).id;
     const [newSection] = await m.createSectionsBulk(root, { academicSessionId: next, classId, names: ["C"], capacity: 40 });
     await m.prisma.studentEnrollment.update({ where: { id: kid.B.enrollmentId }, data: { status: "PROMOTED" } });
     await m.prisma.studentEnrollment.create({ data: { studentId: kid.B.studentId, academicSessionId: next, sectionId: newSection.id, enrolledOn: d(`${year + 1}-04-01`) } });

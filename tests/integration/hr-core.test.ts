@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { clearColumnStep, discoverIds, idStep, ledgerUserSteps, protectedCleanup } from "./run-cleanup";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 3A M2 — HR core against real Postgres (Neon Test branch only, behind the S-05 target guard; skipped
@@ -31,6 +33,8 @@ describe.skipIf(!enabled)("HR core (integration)", () => {
   let hr: Ctx, schoolAdmin: Ctx, librarian: Ctx, principal: Ctx, accountant: Ctx, teacher: Ctx;
   let deptId: string, inactiveDeptId: string, teachingDesigId: string, officeDesigId: string;
   const employeeIds: string[] = [];
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these. */
+  let ledger: RunLedger | undefined;
   /** The sequence part of an employee code: its trailing digits, whatever the configured format. */
   const seqOf = (code: string) => Number(/(\d+)$/.exec(code)?.[1] ?? Number.NaN);
   const startedAt = new Date();
@@ -41,8 +45,15 @@ describe.skipIf(!enabled)("HR core (integration)", () => {
   }
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const u = await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    ledger!.record("user", u.id);
+    return u;
   }
+  /** Records a department / designation this run created and returns its id. */
+  const recordOwn = (table: "department" | "designation", row: { id: string } | null | undefined) => {
+    ledger!.record(table, row?.id);
+    return row!.id;
+  };
   const base = (over: Record<string, unknown> = {}) => ({
     firstName: "Synthetic",
     middleName: null,
@@ -66,30 +77,42 @@ describe.skipIf(!enabled)("HR core (integration)", () => {
   async function register(over: Record<string, unknown> = {}) {
     const r = await m.registerEmployee(hr, base(over) as Parameters<typeof m.registerEmployee>[1]);
     employeeIds.push(r.id);
+    ledger!.record("employee", r.id);
     return r;
   }
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "hr-core");
     const [h, sa, lib, pr, acc, t] = await Promise.all([user("hr", "HR_MANAGER"), user("sa", "SCHOOL_ADMIN"), user("lib", "LIBRARIAN"), user("pr", "PRINCIPAL"), user("acc", "ACCOUNTANT"), user("t", "TEACHER")]);
     [hr, schoolAdmin, librarian, principal, accountant, teacher] = await Promise.all([h, sa, lib, pr, acc, t].map((u) => ctxFor(u.id)));
-    deptId = (await m.createDepartment(hr, { code: `${tag}-SCI`, name: `${run} Science` }))!.id;
-    inactiveDeptId = (await m.createDepartment(hr, { code: `${tag}-OLD`, name: `${run} Old` }))!.id;
+    deptId = recordOwn("department", await m.createDepartment(hr, { code: `${tag}-SCI`, name: `${run} Science` }));
+    inactiveDeptId = recordOwn("department", await m.createDepartment(hr, { code: `${tag}-OLD`, name: `${run} Old` }));
     await m.setDepartmentActive(hr, { id: inactiveDeptId, version: 1, active: false });
-    teachingDesigId = (await m.createDesignation(hr, { code: `${tag}-TGT`, name: `${run} TGT`, staffType: "TEACHING" }))!.id;
-    officeDesigId = (await m.createDesignation(hr, { code: `${tag}-CLK`, name: `${run} Clerk`, staffType: "NON_TEACHING" }))!.id;
+    teachingDesigId = recordOwn("designation", await m.createDesignation(hr, { code: `${tag}-TGT`, name: `${run} TGT`, staffType: "TEACHING" }));
+    officeDesigId = recordOwn("designation", await m.createDesignation(hr, { code: `${tag}-CLK`, name: `${run} Clerk`, staffType: "NON_TEACHING" }));
   }, 120_000);
 
   afterAll(async () => {
     const { prisma } = m;
-    if (prisma) {
-      await prisma.employeeServiceEvent.deleteMany({ where: { employeeId: { in: employeeIds } } });
-      // reports-to references first (RESTRICT), then the employees.
-      await prisma.employee.updateMany({ where: { id: { in: employeeIds } }, data: { reportsToId: null } });
-      await prisma.employee.deleteMany({ where: { id: { in: employeeIds } } });
-      await prisma.designation.deleteMany({ where: { code: { startsWith: `${tag}-` } } });
-      await prisma.department.deleteMany({ where: { code: { startsWith: `${tag}-` } } });
-      await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      const emps = ledger.ids("employee");
+      // Exact ids only, leaves first: the employees' service events (found through the run's own employees), the
+      // reports-to links between run employees (RESTRICT), the employees, the master data, then the users.
+      const events = await discoverIds(db, ledger, "employee_service_event", [{ column: "employee_id", in: emps }]);
+      ledger.record("employee_service_event", ...events);
+      await protectedCleanup(db, ledger, [
+        await idStep(db, ledger, "employee_service_event", events, [{ column: "employee_id", in: emps }]),
+        await clearColumnStep(db, ledger, "employee", "reports_to_id", emps),
+        await idStep(db, ledger, "employee", emps),
+        await idStep(db, ledger, "designation", ledger.ids("designation")),
+        await idStep(db, ledger, "department", ledger.ids("department")),
+        ...(await ledgerUserSteps(db, ledger)),
+      ]);
+    } finally {
       await prisma.$disconnect();
     }
   }, 120_000);
@@ -180,7 +203,7 @@ describe.skipIf(!enabled)("HR core (integration)", () => {
     // Input reaches the service through the action's Zod schema (NFC, trimmed), as in the app. The same name typed
     // composed (U+0958) and decomposed (U+0915 U+093C) is one name.
     const newDept = (code: string, name: string) => m.createDepartment(hr, m.createDepartmentSchema.parse({ code, name }));
-    await newDept(`${tag}-HIN`, `${run} क़ानून`);
+    recordOwn("department", await newDept(`${tag}-HIN`, `${run} क़ानून`));
     await expect(newDept(`${tag}-HIN2`, `${run} क़ानून`)).rejects.toThrow(/already exists/);
     await expect(m.createDepartment(hr, { code: `${tag}-SCI`, name: `${run} Other` })).rejects.toThrow(/code/);
     const desig = (await m.listDesignations(hr, { includeInactive: true })).find((d) => d.id === teachingDesigId)!;

@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 3A M4a — employment lifecycle against real Postgres (Test branch only, behind the S-05 guard; skipped
@@ -26,6 +29,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("HR employment lifecycle (integration)", () => {
   const run = `hl${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const ownRow = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const year = 2400 + Math.floor(Math.random() * 400);
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -42,7 +52,7 @@ describe.skipIf(!enabled)("HR employment lifecycle (integration)", () => {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
     return m.prisma.$transaction(async (tx) => {
       if (roleKey === "SUPER_ADMIN") await m.lockSuperAdminGuard(tx);
-      return tx.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+      return ownRow("user", await tx.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
     });
   }
   async function hire(i: number, designationId = tgt) {
@@ -73,37 +83,34 @@ describe.skipIf(!enabled)("HR employment lifecycle (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "hr-lifecycle");
     const [r, h, lib] = await Promise.all([user("root", "SUPER_ADMIN"), user("hr", "HR_MANAGER"), user("lib", "LIBRARIAN")]);
     // KI-069: lifecycle changes need the actor's own login linked to a staff record (before the session is created).
-    await (await import("./staff-fixture")).linkTeachingEmployee(m.prisma, tag, h.id, { staffType: "NON_TEACHING" });
+    await (await import("./staff-fixture")).linkTeachingEmployee(m.prisma, tag, h.id, { ledger: ledger!, staffType: "NON_TEACHING" });
     [root, hr, librarian] = await Promise.all([r, h, lib].map((u) => ctxFor(u.id)));
-    dept1 = (await m.createDepartment(hr, { code: `${tag}-D1`, name: `${run} Dept 1` }))!.id;
-    dept2 = (await m.createDepartment(hr, { code: `${tag}-D2`, name: `${run} Dept 2` }))!.id;
-    tgt = (await m.createDesignation(hr, { code: `${tag}-TGT`, name: `${run} TGT`, staffType: "TEACHING" }))!.id;
-    pgt = (await m.createDesignation(hr, { code: `${tag}-PGT`, name: `${run} PGT`, staffType: "TEACHING" }))!.id;
-    clerk = (await m.createDesignation(hr, { code: `${tag}-CLK`, name: `${run} Clerk`, staffType: "NON_TEACHING" }))!.id;
-    sessionId = (await m.createAcademicSession(root, { name: `${year}-${String((year + 1) % 100).padStart(2, "0")}`, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` })).id;
-    classId = (await m.createClass(root, { code: `${tag}-L`, name: `${run} Class L`, numericLevel: 3, displayOrder: 0, defaultSectionCapacity: null }))!.id;
+    dept1 = (ownRow("department", await m.createDepartment(hr, { code: `${tag}-D1`, name: `${run} Dept 1` })))!.id;
+    dept2 = (ownRow("department", await m.createDepartment(hr, { code: `${tag}-D2`, name: `${run} Dept 2` })))!.id;
+    tgt = (ownRow("designation", await m.createDesignation(hr, { code: `${tag}-TGT`, name: `${run} TGT`, staffType: "TEACHING" })))!.id;
+    pgt = (ownRow("designation", await m.createDesignation(hr, { code: `${tag}-PGT`, name: `${run} PGT`, staffType: "TEACHING" })))!.id;
+    clerk = (ownRow("designation", await m.createDesignation(hr, { code: `${tag}-CLK`, name: `${run} Clerk`, staffType: "NON_TEACHING" })))!.id;
+    sessionId = (ownRow("academic_session", await m.createAcademicSession(root, { name: `${year}-${String((year + 1) % 100).padStart(2, "0")}`, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` }))).id;
+    classId = (ownRow("school_class", await m.createClass(root, { code: `${tag}-L`, name: `${run} Class L`, numericLevel: 3, displayOrder: 0, defaultSectionCapacity: null })))!.id;
   }, 180_000);
 
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    await (await import("./staff-fixture")).removeStaffFixtures(prisma, tag);
-    await prisma.section.deleteMany({ where: { classId } });
-    await prisma.schoolClass.deleteMany({ where: { id: classId } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    await prisma.user.updateMany({ where: { employeeId: { in: employeeIds } }, data: { employeeId: null } });
-    await prisma.employeeServiceEvent.deleteMany({ where: { employeeId: { in: employeeIds } } });
-    await prisma.employee.updateMany({ where: { id: { in: employeeIds } }, data: { reportsToId: null } });
-    await prisma.employee.deleteMany({ where: { id: { in: employeeIds } } });
-    await prisma.designation.deleteMany({ where: { code: { startsWith: `${tag}-` } } });
-    await prisma.department.deleteMany({ where: { code: { startsWith: `${tag}-` } } });
-    await prisma.$transaction(async (tx) => {
-      await m.lockSuperAdminGuard(tx);
-      await tx.user.deleteMany({ where: { username: { startsWith: run } } });
-    });
-    await prisma.$disconnect();
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the employees this run registered, the ledger's rows and the rows that hang off them (service
+      // events, teacher profiles, documents and their files, staff accounts). A user ↔ employee link between run rows is
+      // cleared first; the run's users go under the Super Admin guard lock, as before.
+      ledger.record("employee", ...employeeIds);
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 120_000);
 
   it("employment change: one event per changed item, same staff type only, confirmation can't be removed", async () => {
@@ -201,9 +208,9 @@ describe.skipIf(!enabled)("HR employment lifecycle (integration)", () => {
     const keys = ["user.read", "user.manage", "employee.read", "employee.personal.read", "employee.manage"];
     const perms = await m.prisma.permission.findMany({ where: { key: { in: keys } }, select: { id: true } });
     const roleKey = `HL_DELEGATE_${Date.now().toString(36).toUpperCase()}`;
-    const role = await m.prisma.role.create({ data: { key: roleKey, name: `${run} delegate`, permissions: { create: perms.map((p) => ({ permissionId: p.id, scope: "ALL" as const })) } } });
+    const role = ownRow("role", await m.prisma.role.create({ data: { key: roleKey, name: `${run} delegate`, permissions: { create: perms.map((p) => ({ permissionId: p.id, scope: "ALL" as const })) } } }));
     try {
-      const delegateUser = await m.prisma.user.create({ data: { username: `${run}-delegate`, displayName: "Synthetic delegate", passwordHash: "x", roles: { create: { roleId: role.id } } } });
+      const delegateUser = ownRow("user", await m.prisma.user.create({ data: { username: `${run}-delegate`, displayName: "Synthetic delegate", passwordHash: "x", roles: { create: { roleId: role.id } } } }));
       const delegate = await ctxFor(delegateUser.id);
       const principalEmp = await hire(12);
       const principalUser = await user("pr12", "PRINCIPAL");

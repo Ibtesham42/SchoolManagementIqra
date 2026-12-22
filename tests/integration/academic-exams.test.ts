@@ -1,12 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
-import { linkTeachingEmployee, removeStaffFixtures } from "./staff-fixture";
+import { protectedCleanup } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
+import { linkTeachingEmployee } from "./staff-fixture";
 
 /**
  * Phase 4B (M3–M6) examinations end to end against real Postgres (Neon Test branch only, behind the S-05 target guard;
  * skipped without TEST_DATABASE_URL). One simulated term: grading scale → exam → subjects → schedule → marks entry by
  * the allocated teacher only → submit → maker-checker approval → lock → publish → report-card snapshot, remark and PDF.
- * Synthetic data in a far-future session; removed in afterAll except audit rows (append-only, S-07).
+ * Synthetic data in a far-future session; removed in afterAll by exact id (only rows this run created) except audit rows (append-only, S-07).
  * Needs migration 20261122000000 applied to the Test branch.
  */
 const enabled = integrationEnabled();
@@ -25,6 +28,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("examinations, marks and results (integration)", () => {
   const run = `ex${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const Y = 2100 + Math.floor(Math.random() * 700);
   const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
@@ -36,30 +46,31 @@ describe.skipIf(!enabled)("examinations, marks and results (integration)", () =>
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
     const consent = roleKey === "PARENT" || roleKey === "STUDENT" ? { privacyConsentAt: new Date(), privacyConsentVersion: "1" } : {}; // portal accounts need consent (6A)
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...consent, roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...consent, roles: { create: { roleId: role.id } } } }));
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
   const exam = () => m.getExam(admin, examId);
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "academic-exams");
     admin = await login((await user("admin", "SCHOOL_ADMIN")).id);
     principal = await login((await user("prin", "PRINCIPAL")).id);
     vp = await login((await user("vp", "VICE_PRINCIPAL")).id);
     const t = await user("t1", "TEACHER");
-    const t1 = await linkTeachingEmployee(m.prisma, tag, t.id);
+    const t1 = await linkTeachingEmployee(m.prisma, tag, t.id, { ledger: ledger! });
     teacher = await login(t.id);
     const o = await user("t2", "TEACHER");
-    await linkTeachingEmployee(m.prisma, tag, o.id);
+    await linkTeachingEmployee(m.prisma, tag, o.id, { ledger: ledger! });
     otherTeacher = await login(o.id);
     const ct = await user("ct", "CLASS_TEACHER");
-    await linkTeachingEmployee(m.prisma, tag, ct.id);
+    await linkTeachingEmployee(m.prisma, tag, ct.id, { ledger: ledger! });
     classTeacher = await login(ct.id);
 
-    sessionId = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } })).id;
-    const cls = (await m.prisma.schoolClass.create({ data: { code: `${tag}C8`, name: `${run} eight`, nameKey: `${run} eight`, numericLevel: 8 } })).id;
+    sessionId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } }))).id;
+    const cls = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C8`, name: `${run} eight`, nameKey: `${run} eight`, numericLevel: 8 } }))).id;
     sectionId = (await m.prisma.section.create({ data: { academicSessionId: sessionId, classId: cls, name: "A", nameKey: "a", code: `${tag}C8-A`, capacity: 40, classTeacherId: ct.id } })).id;
-    const subj = async (code: string) => (await m.prisma.subject.create({ data: { code: `${tag}${code}`, name: `${run} ${code}`, nameKey: `${run} ${code}`.toLowerCase() } })).id;
+    const subj = async (code: string) => (own("subject", await m.prisma.subject.create({ data: { code: `${tag}${code}`, name: `${run} ${code}`, nameKey: `${run} ${code}`.toLowerCase() } }))).id;
     csMath = (await m.prisma.classSubject.create({ data: { academicSessionId: sessionId, classId: cls, subjectId: await subj("MAT") } })).id;
     csArt = (await m.prisma.classSubject.create({ data: { academicSessionId: sessionId, classId: cls, subjectId: await subj("ART"), isOptional: true } })).id;
     await m.prisma.teacherAllocation.create({ data: { academicSessionId: sessionId, sectionId, classSubjectId: csMath, employeeId: t1 } });
@@ -80,31 +91,18 @@ describe.skipIf(!enabled)("examinations, marks and results (integration)", () =>
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    await prisma.reportCard.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.examinationMarks.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.marksSheet.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.examSubject.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.examination.deleteMany({ where: { academicSessionId: sessionId } });
-    if (scaleId) {
-      await prisma.gradeBand.deleteMany({ where: { scaleId } });
-      await prisma.gradeScale.deleteMany({ where: { id: scaleId } });
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger)).steps);
+    } finally {
+      await prisma.$disconnect();
     }
-    await prisma.studentSubject.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.teacherAllocation.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.student.deleteMany({ where: { studentCode: { startsWith: tag } } });
-    await prisma.classSubject.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.section.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.subject.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.schoolClass.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    await removeStaffFixtures(prisma, tag);
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
   }, 180_000);
 
   it("sets up a scale and an exam; subjects; scheduling freezes the scale's bands", async () => {
-    scaleId = (await m.createScale(admin, { name: `${run} scale`, bands: [{ minPercent: "0", grade: "C", gradePoint: null, remark: null }, { minPercent: "50", grade: "B", gradePoint: null, remark: null }, { minPercent: "80", grade: "A", gradePoint: null, remark: null }] })).id;
+    scaleId = (own("grade_scale", await m.createScale(admin, { name: `${run} scale`, bands: [{ minPercent: "0", grade: "C", gradePoint: null, remark: null }, { minPercent: "50", grade: "B", gradePoint: null, remark: null }, { minPercent: "80", grade: "A", gradePoint: null, remark: null }] })))!.id;
     examId = (await m.createExam(admin, { academicSessionId: sessionId, name: `${run} Term 1`, gradeScaleId: scaleId, startDate: `${Y}-09-01`, endDate: `${Y}-09-15` })).id;
     await expect(m.createExam(admin, { academicSessionId: sessionId, name: `${run} term 1`, gradeScaleId: scaleId, startDate: null, endDate: null })).rejects.toThrow(/already exists/);
     let e = await exam();
@@ -193,7 +191,7 @@ ${tag}-STU-1,99,1
   it("a section of another class is not found; parents and students see no sheets or results (AC20)", async () => {
     const e = await exam();
     const math = e.subjects.find((s) => s.classSubject.id === csMath)!.id;
-    const cls9 = (await m.prisma.schoolClass.create({ data: { code: `${tag}C9`, name: `${run} nine`, nameKey: `${run} nine`, numericLevel: 9 } })).id;
+    const cls9 = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C9`, name: `${run} nine`, nameKey: `${run} nine`, numericLevel: 9 } }))).id;
     const other = (await m.prisma.section.create({ data: { academicSessionId: sessionId, classId: cls9, name: "A", nameKey: "a", code: `${tag}C9-A`, capacity: 40 } })).id;
     await expect(m.getMarksSheet(principal, { examSubjectId: math, sectionId: other })).rejects.toBeInstanceOf(m.NotFoundError);
     await expect(m.saveMarks(teacher, { examSubjectId: math, sectionId: other, sheetVersion: null, reason: "", entries: [{ enrollmentId: enr[0], status: "ABSENT", theory: null, practical: null, internal: null, version: null }] })).rejects.toBeInstanceOf(m.NotFoundError);

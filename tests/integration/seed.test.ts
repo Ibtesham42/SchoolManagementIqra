@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 import { bigintSafe } from "../bigint-json";
 
 /**
@@ -26,6 +29,13 @@ class Rollback extends Error {}
 
 describe.skipIf(!enabled)("transactional seed (integration)", () => {
   const run = `sd${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const HASH = "$argon2id$v=19$m=19456,t=2,p=1$synthetic$synthetic"; // stand-in hash, never a password
   const noIdentityCheck = async () => undefined; // the test branch is not the seed's allow-listed target
 
@@ -58,12 +68,22 @@ describe.skipIf(!enabled)("transactional seed (integration)", () => {
   beforeAll(async () => {
     // Make sure the catalog exists once (committed) so the rollback tests start from a seeded state.
     await m.prisma.$transaction((tx) => m.seedInTransaction(tx, { plan: m.planSeed(), superAdmin: null, verifyIdentity: noIdentityCheck }), { timeout: 60_000, maxWait: 15_000 });
+    // The ledger starts AFTER the seed: the catalog (roles, permissions, settings) is shared and never this run's to remove.
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "seed");
   });
 
   afterAll(async () => {
-    await m.prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await m.prisma.$disconnect();
-  });
+    const { prisma } = m;
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
+  }, 120_000);
 
   it("applies the whole catalog and creates the Super Admin with a forced password change, audited", async () => {
     const r = await inRolledBackTx(async (tx) => {
@@ -107,7 +127,7 @@ describe.skipIf(!enabled)("transactional seed (integration)", () => {
   });
 
   it("a failure after writes rolls everything back (no audit row, no user)", async () => {
-    const plain = await m.prisma.user.create({ data: { username: `${run}-plain`, displayName: "Plain", passwordHash: "x" } });
+    const plain = own("user", await m.prisma.user.create({ data: { username: `${run}-plain`, displayName: "Plain", passwordHash: "x" } }));
     const before = await seedAudits();
     await expect(
       m.prisma.$transaction(

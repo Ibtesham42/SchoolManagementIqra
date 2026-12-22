@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import sharp from "sharp";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * PENDING until migrations 20261110000000 + 20261111000000 are applied to the Neon "test" branch and
@@ -13,6 +16,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/lib/storage/driver")),
@@ -25,6 +29,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("admission documents (integration)", () => {
   const run = `dc${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const baseYear = 2200 + Math.floor(Math.random() * 600);
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -40,7 +51,7 @@ describe.skipIf(!enabled)("admission documents (integration)", () => {
   }
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const draft = async () => (await m.createDraft(officer, { academicSessionId: sessionId, classId, firstName: "Synthetic", middleName: null, lastName: `Doc${Math.random().toString(36).slice(2, 7)}`, dob: "2019-05-01", gender: "MALE" })).id;
   const photoWithGps = () =>
@@ -53,26 +64,27 @@ describe.skipIf(!enabled)("admission documents (integration)", () => {
     driver = new m.MemoryDriver();
     m.setStorageDriverForTests(driver);
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "admission-documents");
     const [root, ao, t, acc] = await Promise.all([user("root", "SUPER_ADMIN"), user("ao", "ADMISSION_OFFICER"), user("t", "TEACHER"), user("acc", "ACCOUNTANT")]);
     [admin, officer, teacher, accountant] = await Promise.all([ctxFor(root.id), ctxFor(ao.id), ctxFor(t.id), ctxFor(acc.id)]);
     const name = `${baseYear}-${String((baseYear + 1) % 100).padStart(2, "0")}`;
-    sessionId = (await m.createAcademicSession(admin, { name, startDate: `${baseYear}-04-01`, endDate: `${baseYear + 1}-03-31` })).id;
-    classId = (await m.createClass(admin, { code: `${tag}-D`, name: `${run} Class D`, numericLevel: 2, displayOrder: 0, defaultSectionCapacity: null }))!.id;
+    sessionId = (own("academic_session", await m.createAcademicSession(admin, { name, startDate: `${baseYear}-04-01`, endDate: `${baseYear + 1}-03-31` }))).id;
+    classId = (own("school_class", await m.createClass(admin, { code: `${tag}-D`, name: `${run} Class D`, numericLevel: 2, displayOrder: 0, defaultSectionCapacity: null })))!.id;
   });
 
   afterAll(async () => {
     const { prisma } = m;
-    const apps = await prisma.admissionApplication.findMany({ where: { academicSessionId: sessionId }, select: { id: true } });
-    const docs = await prisma.studentDocument.findMany({ where: { applicationId: { in: apps.map((a) => a.id) } }, select: { fileId: true } });
-    await prisma.studentDocument.deleteMany({ where: { applicationId: { in: apps.map((a) => a.id) } } });
-    await prisma.storedFile.deleteMany({ where: { id: { in: docs.map((d) => d.fileId) } } });
-    await prisma.admissionApplication.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.schoolClass.deleteMany({ where: { id: classId } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    m.setStorageDriverForTests(undefined);
-    await prisma.$disconnect();
-  });
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them, incl. the documents' stored files (memory driver).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      m.setStorageDriverForTests(undefined);
+      await prisma.$disconnect();
+    }
+  }, 120_000);
 
   it("stores a PDF encrypted at rest, owned by its document row; audit holds no file name or contents", async () => {
     const app = await draft();

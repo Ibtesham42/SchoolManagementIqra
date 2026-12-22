@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * PENDING until migration 20261110000000 is applied to the Neon "test" branch and TEST_DATABASE_URL is
@@ -12,6 +15,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/modules/settings/settings.service")),
@@ -22,6 +26,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("classes and sections (integration)", () => {
   const run = `ac${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   // 4 random base-36 characters keep class codes (≤ 10) unique per run.
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const baseYear = 2200 + Math.floor(Math.random() * 600);
@@ -40,16 +51,16 @@ describe.skipIf(!enabled)("classes and sections (integration)", () => {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
     // Portal accounts get a session only with a recorded privacy consent (Phase 6A); staff need none.
     const consent = roleKey === "PARENT" || roleKey === "STUDENT" ? { privacyConsentAt: new Date(), privacyConsentVersion: "1" } : {};
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...consent, ...extra, roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...consent, ...extra, roles: { create: { roleId: role.id } } } }));
   }
   async function newSession(offset: number, status: "PLANNED" | "ACTIVE" = "PLANNED") {
-    const s = await m.createAcademicSession(admin, sessionInput(baseYear + offset));
+    const s = own("academic_session", await m.createAcademicSession(admin, sessionInput(baseYear + offset)));
     sessionIds.push(s.id);
     if (status === "ACTIVE") await m.changeAcademicSessionStatus(admin, s.id, "ACTIVE");
     return s.id;
   }
   async function newClass(n: number, over: Partial<{ defaultSectionCapacity: number | null }> = {}) {
-    const c = (await m.createClass(admin, { code: `${tag}-${n}`, name: `${run} Class ${n}`, numericLevel: n % 12, displayOrder: n, defaultSectionCapacity: null, ...over }))!;
+    const c = (own("school_class", await m.createClass(admin, { code: `${tag}-${n}`, name: `${run} Class ${n}`, numericLevel: n % 12, displayOrder: n, defaultSectionCapacity: null, ...over })))!;
     classIds.push(c.id);
     return c;
   }
@@ -57,6 +68,7 @@ describe.skipIf(!enabled)("classes and sections (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "academic");
     const [root, sa, t, t2, tOff, acc, par] = await Promise.all([
       user("root", "SUPER_ADMIN"),
       user("sa", "SCHOOL_ADMIN"),
@@ -71,20 +83,23 @@ describe.skipIf(!enabled)("classes and sections (integration)", () => {
     teacher2Id = t2.id;
     // H4 (Phase 3A M3b): class teachers need a linked ACTIVE, TEACHING employee.
     const { linkTeachingEmployee } = await import("./staff-fixture");
-    for (const id of [t.id, t2.id]) await linkTeachingEmployee(m.prisma, tag, id);
+    for (const id of [t.id, t2.id]) await linkTeachingEmployee(m.prisma, tag, id, { ledger: ledger! });
     inactiveTeacherId = tOff.id;
     accountantId = acc.id;
   });
 
   afterAll(async () => {
     const { prisma } = m;
-    await (await import("./staff-fixture")).removeStaffFixtures(prisma, tag);
-    await prisma.section.deleteMany({ where: { OR: [{ academicSessionId: { in: sessionIds } }, { classId: { in: classIds } }] } });
-    await prisma.schoolClass.deleteMany({ where: { id: { in: classIds } } });
-    await prisma.academicSession.deleteMany({ where: { id: { in: sessionIds } } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
-  });
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
+  }, 120_000);
 
   it("creates, updates and deactivates a class with audit rows; duplicates are refused case-insensitively", async () => {
     const c = await newClass(1);
@@ -165,8 +180,8 @@ describe.skipIf(!enabled)("classes and sections (integration)", () => {
     const c = await newClass(7);
     const [a] = await m.createSectionsBulk(admin, { academicSessionId: s, classId: c.id, names: ["A"], capacity: null });
     const [unlinked, clerk, leaver] = await Promise.all([user("h4u", "TEACHER"), user("h4c", "TEACHER"), user("h4l", "TEACHER")]);
-    await linkTeachingEmployee(m.prisma, tag, clerk.id, { staffType: "NON_TEACHING" });
-    await linkTeachingEmployee(m.prisma, tag, leaver.id, { status: "RESIGNED" });
+    await linkTeachingEmployee(m.prisma, tag, clerk.id, { ledger: ledger!, staffType: "NON_TEACHING" });
+    await linkTeachingEmployee(m.prisma, tag, leaver.id, { ledger: ledger!, status: "RESIGNED" });
     for (const u of [unlinked, clerk, leaver]) {
       await expect(m.assignClassTeacher(admin, { id: a.id, version: 1, userId: u.id })).rejects.toBeInstanceOf(m.ValidationError);
     }

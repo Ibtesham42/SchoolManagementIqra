@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { absentCounterKeys, counterStep, protectedCleanup } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 1 integration tests against a real Postgres (Neon "test" branch).
@@ -28,36 +31,54 @@ describe.skipIf(!enabled)("Phase 1 — database integration", () => {
   const { MAX_FAILED_ATTEMPTS, QuotaExceededError } = m ?? {};
 
   const run = `t${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Sequence-counter keys that did not exist before this run (read in beforeAll). */
+  let createdCounters: string[] = [];
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const ipHash = `ip-${run}`;
 
   beforeAll(async () => {
-    const teacher = await prisma.role.upsert({
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "phase1");
+    // Counters this run may create; only keys absent now may be removed afterwards (a counter is never lowered).
+    createdCounters = await absentCounterKeys(prismaRunner(m.prisma), [`test:${run}`, `test:rb:${run}`, `test:raw:${run}`]);
+    const teacher = own("role", await prisma.role.upsert({
       where: { key: `TEST_ROLE_${run}` },
       create: { key: `TEST_ROLE_${run}`, name: "Test role" },
       update: {},
-    });
+    }));
     const perm = await prisma.permission.upsert({
       where: { key: "student.read" },
       create: { key: "student.read", module: "student", description: "View student records" },
       update: {},
     });
     await prisma.rolePermission.create({ data: { roleId: teacher.id, permissionId: perm.id, scope: "ASSIGNED" } });
-    await prisma.user.create({
+    own("user", await prisma.user.create({
       data: {
-        username: `user-${run}`,
+        username: `${run}-user`,
         displayName: "Integration User",
         passwordHash: await hashPassword("correct horse battery"),
         roles: { create: { roleId: teacher.id } },
       },
-    });
+    }));
   });
 
   afterAll(async () => {
-    await prisma.user.deleteMany({ where: { username: { startsWith: "user-t" } } });
-    await prisma.role.deleteMany({ where: { key: { startsWith: "TEST_ROLE_" } } });
-    await prisma.sequenceCounter.deleteMany({ where: { key: { startsWith: "test:" } } });
-    await prisma.$disconnect();
-  });
+    const { prisma } = m;
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids and exact counter keys only (the test:… counters carry this run's id and were absent before it).
+      await protectedCleanup(db, ledger, [...(await ledgerClosureSteps(db, ledger)).steps, await counterStep(db, createdCounters)]);
+    } finally {
+      await prisma.$disconnect();
+    }
+  }, 120_000);
 
   it("50 concurrent sequence calls yield 50 unique consecutive numbers", async () => {
     const key = `test:${run}`;
@@ -83,9 +104,9 @@ describe.skipIf(!enabled)("Phase 1 — database integration", () => {
   });
 
   it("login creates a session whose context carries scoped permissions; revocation ends it", async () => {
-    const result = await login({ username: `user-${run}`, password: "correct horse battery", remember: false }, { ipHash });
+    const result = await login({ username: `${run}-user`, password: "correct horse battery", remember: false }, { ipHash });
     const ctx = await validateSessionToken(result.token);
-    expect(ctx?.username).toBe(`user-${run}`);
+    expect(ctx?.username).toBe(`${run}-user`);
     expect(ctx?.permissions.get("student.read")).toEqual(new Set(["ASSIGNED"]));
     await revokeAllSessions(ctx!.userId);
     expect(await validateSessionToken(result.token)).toBeNull();
@@ -93,13 +114,13 @@ describe.skipIf(!enabled)("Phase 1 — database integration", () => {
 
   it("locks the account after repeated failures with a generic error", async () => {
     for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) {
-      await expect(login({ username: `user-${run}`, password: "wrong password!!", remember: false }, { ipHash })).rejects.toThrow(
+      await expect(login({ username: `${run}-user`, password: "wrong password!!", remember: false }, { ipHash })).rejects.toThrow(
         "Invalid username or password.",
       );
     }
     // Correct password is now rejected too, with the same message (no enumeration).
     await expect(
-      login({ username: `user-${run}`, password: "correct horse battery", remember: false }, { ipHash }),
+      login({ username: `${run}-user`, password: "correct horse battery", remember: false }, { ipHash }),
     ).rejects.toThrow("Invalid username or password.");
     const audit = await prisma.auditLog.findFirst({ where: { action: "auth.locked" }, orderBy: { at: "desc" } });
     expect(audit).not.toBeNull();
@@ -113,16 +134,16 @@ describe.skipIf(!enabled)("Phase 1 — database integration", () => {
     const permIds = new Map((await prisma.permission.findMany()).map((p) => [p.key, p.id]));
     for (const def of ROLES) {
       const roleKey = `${def.key}_${run}`;
-      const role = await prisma.role.create({ data: { key: roleKey, name: def.name, isSystem: false } });
+      const role = own("role", await prisma.role.create({ data: { key: roleKey, name: def.name, isSystem: false } }));
       await prisma.rolePermission.createMany({
         data: def.grants.map((g) => {
           const { key, scope } = normalizeGrant(g);
           return { roleId: role.id, permissionId: permIds.get(key)!, scope };
         }),
       });
-      const user = await prisma.user.create({
-        data: { username: `user-${run}-${def.key.toLowerCase()}`, displayName: def.name, passwordHash: "x", roles: { create: { roleId: role.id } } },
-      });
+      const user = own("user", await prisma.user.create({
+        data: { username: `${run}-user-${def.key.toLowerCase()}`, displayName: def.name, passwordHash: "x", roles: { create: { roleId: role.id } } },
+      }));
       const { token } = await createSession(user.id, { long: false });
       const ctx = (await validateSessionToken(token))!;
       const expected = new Map(def.grants.map((g) => [normalizeGrant(g).key, normalizeGrant(g).scope]));
@@ -133,7 +154,7 @@ describe.skipIf(!enabled)("Phase 1 — database integration", () => {
   });
 
   it("deactivated users' sessions stop working immediately", async () => {
-    const user = await prisma.user.findUniqueOrThrow({ where: { username: `user-${run}` } });
+    const user = await prisma.user.findUniqueOrThrow({ where: { username: `${run}-user` } });
     await prisma.user.update({ where: { id: user.id }, data: { lockedUntil: null, failedLoginCount: 0 } });
     const { createSession } = await import("@/lib/auth/session");
     const { token } = await createSession(user.id, { long: false });

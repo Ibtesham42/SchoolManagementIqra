@@ -1,5 +1,8 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 import { FIXTURE_DOB, freeFixtureYear } from "./fixture-year";
 
 /**
@@ -11,6 +14,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/modules/settings/settings.service")),
   ...(await import("@/modules/academic/classes.service")),
@@ -23,6 +27,13 @@ const FIXTURE_YEAR = enabled ? await freeFixtureYear(m.prisma, 2) : 2000;
 
 describe.skipIf(!enabled)("portal attendance (integration)", () => {
   const run = `p6b${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const year = FIXTURE_YEAR; // a free past year on Test (fixture-year.ts)
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -33,17 +44,18 @@ describe.skipIf(!enabled)("portal attendance (integration)", () => {
 
   async function staff(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    const u = await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const u = own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
     return (await m.validateSessionToken((await m.createSession(u.id, { long: false })).token))!;
   }
   const appVersion = async (id: string) => (await m.prisma.admissionApplication.findUniqueOrThrow({ where: { id }, select: { version: true } })).version;
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "portal-6b");
     [root, principal, officer] = await Promise.all([staff("root", "SUPER_ADMIN"), staff("pr", "PRINCIPAL"), staff("ao", "ADMISSION_OFFICER")]);
-    sessionId = (await m.createAcademicSession(root, { name: `${year}-${String((year + 1) % 100).padStart(2, "0")}`, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` })).id;
+    sessionId = (own("academic_session", await m.createAcademicSession(root, { name: `${year}-${String((year + 1) % 100).padStart(2, "0")}`, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` }))).id;
     await m.changeAcademicSessionStatus(root, sessionId, "ACTIVE");
-    classId = (await m.createClass(root, { code: `${tag}-B`, name: `${run} Class B`, numericLevel: 3, displayOrder: 0, defaultSectionCapacity: null }))!.id;
+    classId = (own("school_class", await m.createClass(root, { code: `${tag}-B`, name: `${run} Class B`, numericLevel: 3, displayOrder: 0, defaultSectionCapacity: null })))!.id;
     sectionId = (await m.createSectionsBulk(root, { academicSessionId: sessionId, classId, names: ["A"], capacity: 40 }))[0].id;
     const { id } = await m.createDraft(officer, { academicSessionId: sessionId, classId, firstName: "Meera", middleName: null, lastName: "Example", dob: FIXTURE_DOB, gender: "FEMALE" });
     await m.updateGuardiansStep(officer, { id, version: await appVersion(id), guardians: [{ relation: "MOTHER", name: "Synthetic Parent Meera", phone: `105${String(Date.now() % 1e7).padStart(7, "0")}`, altPhone: null, email: null, occupation: null, isPrimary: true, isEmergencyContact: true }] });
@@ -54,9 +66,23 @@ describe.skipIf(!enabled)("portal attendance (integration)", () => {
     enrollmentId = (await m.prisma.studentEnrollment.findFirstOrThrow({ where: { studentId, academicSessionId: sessionId }, select: { id: true } })).id;
     const { guardianId } = await m.prisma.studentGuardian.findFirstOrThrow({ where: { studentId }, select: { guardianId: true } });
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: "PARENT" } });
-    const u = await m.prisma.user.create({ data: { username: `${run}-parent`, displayName: "Synthetic parent", passwordHash: "x", privacyConsentAt: new Date(), privacyConsentVersion: "1", guardianId, roles: { create: { roleId: role.id } } } });
+    const u = own("user", await m.prisma.user.create({ data: { username: `${run}-parent`, displayName: "Synthetic parent", passwordHash: "x", privacyConsentAt: new Date(), privacyConsentVersion: "1", guardianId, roles: { create: { roleId: role.id } } } }));
     parent = (await m.validateSessionToken((await m.createSession(u.id, { long: false })).token))!;
   }, 120_000);
+
+  afterAll(async () => {
+    const { prisma } = m;
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only (this suite used to leave its rows on Test): the ledger's rows and the rows that hang off them —
+      // applications, students, guardians created in this run, family accounts, sessions, … Counters stay.
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
+  }, 300_000);
 
   it("the month calendar shows each school day's mark; percentages follow the register rule (half day = half)", async () => {
     // A synthetic month inside the session, with a few marks (only school days count; the weekly off is the school's).
@@ -84,7 +110,7 @@ describe.skipIf(!enabled)("portal attendance (integration)", () => {
   });
 
   it("a promoted child shows the new session's section (current enrollment only)", async () => {
-    const next = (await m.createAcademicSession(root, { name: `${year + 1}-${String((year + 2) % 100).padStart(2, "0")}`, startDate: `${year + 1}-04-01`, endDate: `${year + 2}-03-31` })).id;
+    const next = (own("academic_session", await m.createAcademicSession(root, { name: `${year + 1}-${String((year + 2) % 100).padStart(2, "0")}`, startDate: `${year + 1}-04-01`, endDate: `${year + 2}-03-31` }))).id;
     const [newSection] = await m.createSectionsBulk(root, { academicSessionId: next, classId, names: ["B"], capacity: 40 });
     await m.prisma.studentEnrollment.update({ where: { id: enrollmentId }, data: { status: "PROMOTED" } });
     await m.prisma.studentEnrollment.create({ data: { studentId, academicSessionId: next, sectionId: newSection.id, enrolledOn: d(`${year + 1}-04-01`) } });

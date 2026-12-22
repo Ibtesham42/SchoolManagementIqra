@@ -1,11 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 5A-M2 fee setup against real Postgres (Neon Test branch only, behind the S-05 target guard; skipped without
  * TEST_DATABASE_URL). Fee heads, installments inside the session, class structures (one active, copy → activate,
  * the freeze-after-invoicing rule is tested with invoice generation in 5A-M4), late-fee rule history, closed sessions refused, read vs manage roles, audit without amounts
- * per student. Synthetic data in a far-future session; removed in afterAll except audit rows (append-only, S-07).
+ * per student. Synthetic data in a far-future session; removed in afterAll by exact id (only rows this run created) except audit rows (append-only, S-07).
  * Needs migration 20261124000000 on the Test branch.
  */
 const enabled = integrationEnabled();
@@ -21,6 +24,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("fee setup (integration)", () => {
   const run = `fs${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const Y = 2100 + Math.floor(Math.random() * 700);
   const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
@@ -33,38 +43,38 @@ describe.skipIf(!enabled)("fee setup (integration)", () => {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
     // Portal accounts get a session only with a recorded privacy consent (Phase 6A); staff need none.
     const consent = roleKey === "PARENT" || roleKey === "STUDENT" ? { privacyConsentAt: new Date(), privacyConsentVersion: "1" } : {};
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...consent, roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...consent, roles: { create: { roleId: role.id } } } }));
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "fees-setup");
     accountant = await login((await user("acc", "ACCOUNTANT")).id);
     principal = await login((await user("prin", "PRINCIPAL")).id);
     teacher = await login((await user("t", "TEACHER")).id);
     parent = await login((await user("par", "PARENT")).id);
-    sessionId = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } })).id;
-    closedId = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y - 1}`, startDate: d(`${Y - 1}-04-01`), endDate: d(`${Y}-03-31`), status: "CLOSED" } })).id;
-    classId = (await m.prisma.schoolClass.create({ data: { code: `${tag}C6`, name: `${run} six`, nameKey: `${run} six`, numericLevel: 6 } })).id;
+    sessionId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } }))).id;
+    closedId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y - 1}`, startDate: d(`${Y - 1}-04-01`), endDate: d(`${Y}-03-31`), status: "CLOSED" } }))).id;
+    classId = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C6`, name: `${run} six`, nameKey: `${run} six`, numericLevel: 6 } }))).id;
   }, 120_000);
 
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    const sessions = [sessionId, closedId].filter(Boolean);
-    await prisma.lateFeeRule.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.feeStructure.deleteMany({ where: { academicSessionId: { in: sessions } } }); // items cascade
-    await prisma.feeInstallment.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.feeCategory.deleteMany({ where: { id: { in: categoryIds } } });
-    await prisma.schoolClass.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.academicSession.deleteMany({ where: { id: { in: sessions } } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger)).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 120_000);
 
   it("fee heads: school-defined, unique code and name, readers can't write", async () => {
-    const tui = await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" });
-    const adm = await m.createFeeCategory(accountant, { code: `${tag}ADM`, name: `${run} Admission`, kind: "ONE_TIME", appliesTo: "NEW_ADMISSION" });
+    const tui = own("fee_category", await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" }));
+    const adm = own("fee_category", await m.createFeeCategory(accountant, { code: `${tag}ADM`, name: `${run} Admission`, kind: "ONE_TIME", appliesTo: "NEW_ADMISSION" }));
     categoryIds.push(tui!.id, adm!.id);
     await expect(m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Other`, kind: "REGULAR", appliesTo: "ALL" })).rejects.toThrow(/already exists/);
     await expect(m.createFeeCategory(accountant, { code: `${tag}TU2`, name: `${run} TUITION`, kind: "REGULAR", appliesTo: "ALL" })).rejects.toThrow(/already exists/);

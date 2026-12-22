@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 7A-M2 — vehicles, vehicle documents, crew and the dashboard against real Postgres (Test branch only, behind
@@ -27,6 +30,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("Transport 7A-M2 (integration)", () => {
   const run = `tr${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
   let manager: Ctx, accountant: Ctx, librarian: Ctx;
@@ -47,10 +57,10 @@ describe.skipIf(!enabled)("Transport 7A-M2 (integration)", () => {
   }
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   async function newVehicle(i: number, seats = 40) {
-    const v = await m.createVehicle(manager, { registrationNo: reg(i), label: `Bus ${run} ${i}`, kind: "BUS", seatingCapacity: seats, ownership: "OWNED", contractorName: null });
+    const v = own("transport_vehicle", await m.createVehicle(manager, { registrationNo: reg(i), label: `Bus ${run} ${i}`, kind: "BUS", seatingCapacity: seats, ownership: "OWNED", contractorName: null }));
     vehicleIds.push(v.id);
     return v.id;
   }
@@ -58,36 +68,32 @@ describe.skipIf(!enabled)("Transport 7A-M2 (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "transport-m2");
     driver = new m.MemoryDriver();
     m.setStorageDriverForTests(driver);
     const [tm, acc, lib, crewUser, teachUser] = await Promise.all([user("tm", "TRANSPORT_MANAGER"), user("acc", "ACCOUNTANT"), user("lib", "LIBRARIAN"), user("crew", "ACCOUNTANT"), user("teach", "TEACHER")]);
     [manager, accountant, librarian] = await Promise.all([tm, acc, lib].map((u) => ctxFor(u.id)));
     const fx = await import("./staff-fixture");
-    crewEmployeeId = await fx.linkTeachingEmployee(m.prisma, tag, crewUser.id, { staffType: "NON_TEACHING" });
-    teachingEmployeeId = await fx.linkTeachingEmployee(m.prisma, tag, teachUser.id, { staffType: "TEACHING" });
+    crewEmployeeId = await fx.linkTeachingEmployee(m.prisma, tag, crewUser.id, { ledger: ledger!, staffType: "NON_TEACHING" });
+    teachingEmployeeId = await fx.linkTeachingEmployee(m.prisma, tag, teachUser.id, { ledger: ledger!, staffType: "TEACHING" });
     settingsBefore = (await m.prisma.schoolSetting.findUnique({ where: { id: "default" }, select: { features: true } }))?.features ?? null;
   }, 180_000);
 
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    m.setStorageDriverForTests(undefined);
-    // The settings block is shared: put features.transport back exactly as it was.
-    if (settingsBefore !== undefined) await prisma.schoolSetting.update({ where: { id: "default" }, data: { features: settingsBefore as never } }).catch(() => undefined);
-    const crew = await prisma.transportCrew.findMany({ where: { id: { in: crewIds } }, select: { licenceFileId: true } });
-    const docs = await prisma.vehicleDocument.findMany({ where: { vehicleId: { in: vehicleIds } }, select: { fileId: true } });
-    await prisma.transportCrew.deleteMany({ where: { id: { in: crewIds } } });
-    await prisma.vehicleDocument.deleteMany({ where: { vehicleId: { in: vehicleIds } } });
-    await prisma.transportVehicle.deleteMany({ where: { id: { in: vehicleIds } } });
-    const fileIds = [...docs.map((d) => d.fileId), ...crew.map((c) => c.licenceFileId).filter((x): x is string => !!x)];
-    const scanFiles = await prisma.storedFile.findMany({ where: { purpose: "transport.crew_licence", ownerId: { in: crewIds } }, select: { id: true } });
-    await prisma.storedFile.deleteMany({ where: { id: { in: [...fileIds, ...scanFiles.map((f) => f.id)] } } });
-    await (await import("./staff-fixture")).removeStaffFixtures(prisma, tag);
-    await prisma.$transaction(async (tx) => {
-      await m.lockSuperAdminGuard(tx);
-      await tx.user.deleteMany({ where: { username: { startsWith: run } } });
-    });
-    await prisma.$disconnect();
+    try {
+      // The settings block is shared: put features.transport back exactly as it was.
+      if (settingsBefore !== undefined) await prisma.schoolSetting.update({ where: { id: "default" }, data: { features: settingsBefore as never } }).catch(() => undefined);
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (crew, vehicle documents, licence / document files).
+      // The run's users are removed under the Super Admin guard lock, as before.
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      m.setStorageDriverForTests(undefined);
+      await prisma.$disconnect();
+    }
   }, 120_000);
 
   it("RBAC: a role without transport permissions is refused; a reader reads but can't write", async () => {
@@ -149,7 +155,7 @@ describe.skipIf(!enabled)("Transport 7A-M2 (integration)", () => {
   });
 
   it("crew: external driver; licence masked for readers, full for managers; duplicate active licence refused; never audited", async () => {
-    const c = await m.createCrew(manager, externalDriver(1));
+    const c = own("transport_crew", await m.createCrew(manager, externalDriver(1)));
     crewIds.push(c.id);
     const asReader = (await m.listCrew(accountant)).find((x) => x.id === c.id)!;
     const asManager = (await m.listCrew(manager)).find((x) => x.id === c.id)!;
@@ -167,7 +173,7 @@ describe.skipIf(!enabled)("Transport 7A-M2 (integration)", () => {
 
   it("crew: a staff member must be ACTIVE and NON_TEACHING (checked under lock)", async () => {
     await expect(m.createCrew(manager, { role: "CONDUCTOR", kind: "EMPLOYEE", employeeId: teachingEmployeeId, externalName: null, externalPhone: null, agency: null, licenceNo: null, licenceExpiresOn: null })).rejects.toMatchObject({ name: "ValidationError" });
-    const c = await m.createCrew(manager, { role: "CONDUCTOR", kind: "EMPLOYEE", employeeId: crewEmployeeId, externalName: null, externalPhone: null, agency: null, licenceNo: null, licenceExpiresOn: null });
+    const c = own("transport_crew", await m.createCrew(manager, { role: "CONDUCTOR", kind: "EMPLOYEE", employeeId: crewEmployeeId, externalName: null, externalPhone: null, agency: null, licenceNo: null, licenceExpiresOn: null }));
     crewIds.push(c.id);
     const view = await m.getCrew(manager, c.id);
     expect(view).toMatchObject({ kind: "EMPLOYEE", employeeId: crewEmployeeId });
@@ -178,7 +184,7 @@ describe.skipIf(!enabled)("Transport 7A-M2 (integration)", () => {
   });
 
   it("crew licence scan: manager only; a changed licence number retires the scan (review M-1)", async () => {
-    const c = await m.createCrew(manager, externalDriver(2));
+    const c = own("transport_crew", await m.createCrew(manager, externalDriver(2)));
     crewIds.push(c.id);
     await expect(m.addCrewLicenceScan(accountant, c.id, PDF(5))).rejects.toBeInstanceOf(m.ForbiddenError);
     await m.addCrewLicenceScan(manager, c.id, PDF(5));
@@ -203,7 +209,7 @@ describe.skipIf(!enabled)("Transport 7A-M2 (integration)", () => {
     await m.addVehicleDocument(manager, id, { type: "FITNESS", label: null, number: null, issuedOn: iso(-400), expiresOn: iso(-1) }, PDF(6));
     await m.addVehicleDocument(manager, id, { type: "PUC", label: null, number: null, issuedOn: iso(-170), expiresOn: iso(7) }, PDF(7));
     await m.addVehicleDocument(manager, id, { type: "RC", label: null, number: null, issuedOn: iso(-170), expiresOn: iso(200) }, PDF(8));
-    const c = await m.createCrew(manager, { ...externalDriver(4), licenceExpiresOn: iso(3) });
+    const c = own("transport_crew", await m.createCrew(manager, { ...externalDriver(4), licenceExpiresOn: iso(3) }));
     crewIds.push(c.id);
     await m.updateTransportSettings(manager, { mandatoryDocTypes: ["INSURANCE", "RC"], alertDays: [30, 7, 0] });
     const d = await m.getTransportDashboard(accountant);

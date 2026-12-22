@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { discoverIds, protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 7A-M3 — staff inbox + the daily transport alerts step against real Postgres (Test branch only, S-05 guard).
@@ -25,6 +28,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("Transport 7A-M3 alerts + staff inbox (integration)", () => {
   const run = `ta${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase().replace(/[^A-Z0-9]/g, "Q");
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
   let manager: Ctx, accountant: Ctx, librarian: Ctx;
@@ -40,12 +50,13 @@ describe.skipIf(!enabled)("Transport 7A-M3 alerts + staff inbox (integration)", 
 
   async function user(suffix: string, roleKey: string, extra: { guardianId?: string } = {}) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...extra, roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...extra, roles: { create: { roleId: role.id } } } }));
   }
   const ctxFor = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "transport-m3");
     m.setStorageDriverForTests(new m.MemoryDriver());
     const [tm, acc, lib] = await Promise.all([user("tm", "TRANSPORT_MANAGER"), user("acc", "ACCOUNTANT"), user("lib", "LIBRARIAN")]);
     // A portal (guardian) account that — wrongly — holds a transport role: it must still never be a recipient.
@@ -53,32 +64,38 @@ describe.skipIf(!enabled)("Transport 7A-M3 alerts + staff inbox (integration)", 
     portalUserId = (await user("par", "TRANSPORT_MANAGER", { guardianId })).id;
     [managerId, accountantId, librarianId] = [tm.id, acc.id, lib.id];
     [manager, accountant, librarian] = await Promise.all([tm, acc, lib].map((u) => ctxFor(u.id)));
-    vehicleId = (await m.createVehicle(manager, { registrationNo: `ZY${tag}2001`, label: `Bus ${run}`, kind: "BUS", seatingCapacity: 30, ownership: "OWNED", contractorName: null })).id;
+    vehicleId = (own("transport_vehicle", await m.createVehicle(manager, { registrationNo: `ZY${tag}2001`, label: `Bus ${run}`, kind: "BUS", seatingCapacity: 30, ownership: "OWNED", contractorName: null }))).id;
     const pdf = (n: number) => ({ bytes: new Uint8Array(Buffer.from(`%PDF-1.7\nsynthetic ${n}\n%%EOF`)), fileName: `d${n}.pdf` });
     docSoon = (await m.addVehicleDocument(manager, vehicleId, { type: "INSURANCE", label: null, number: `POL-${run}`, issuedOn: iso(-300), expiresOn: iso(5) }, pdf(1))).id;
     docLater = (await m.addVehicleDocument(manager, vehicleId, { type: "RC", label: null, number: null, issuedOn: iso(-300), expiresOn: iso(100) }, pdf(2))).id;
-    crewId = (await m.createCrew(manager, { role: "DRIVER", kind: "EXTERNAL", employeeId: "", externalName: `Synthetic Driver ${run}`, externalPhone: null, agency: null, licenceNo: `DL${tag}2026000001`, licenceExpiresOn: iso(20) })).id;
+    crewId = (own("transport_crew", await m.createCrew(manager, { role: "DRIVER", kind: "EXTERNAL", employeeId: "", externalName: `Synthetic Driver ${run}`, externalPhone: null, agency: null, licenceNo: `DL${tag}2026000001`, licenceExpiresOn: iso(20) }))).id;
   }, 180_000);
 
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    m.setStorageDriverForTests(undefined);
-    // Alerts go to every transport.read holder on Test: remove every row about our records, whoever received it.
-    if (docSoon) await prisma.notification.deleteMany({ where: { OR: ours().map((p) => ({ dedupeKey: { startsWith: p } })) } });
-    if (docSoon) await prisma.staffAlertMarker.deleteMany({ where: { OR: [...ours(), `vehdoc:${renewedDoc}:`].map((p) => ({ alertKey: { startsWith: p } })) } });
-    const docs = await prisma.vehicleDocument.findMany({ where: { vehicleId }, select: { fileId: true } });
-    await prisma.transportCrew.deleteMany({ where: { id: crewId } });
-    await prisma.vehicleDocument.deleteMany({ where: { vehicleId } });
-    await prisma.transportVehicle.deleteMany({ where: { id: vehicleId } });
-    await prisma.storedFile.deleteMany({ where: { id: { in: docs.map((d) => d.fileId) } } });
-    await prisma.$transaction(async (tx) => {
-      await m.lockSuperAdminGuard(tx);
-      await tx.user.deleteMany({ where: { username: { startsWith: run } } });
-    });
-    await prisma.guardian.deleteMany({ where: { id: guardianId } });
-    await prisma.role.deleteMany({ where: { key: `${run.toUpperCase()}_NARROW` } });
-    await prisma.$disconnect();
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Alerts go to every transport.read holder on Test, not only this run's users. They are found by EXACT values built
+      // from this run's own record ids — the alert link (vehicle / crew page) and the stage keys — and created after the run
+      // started; never by prefix.
+      const docIds = [docSoon, docLater, renewedDoc].filter((x) => x && x !== "none");
+      const links = vehicleId ? [`/erp/transport/vehicles/${vehicleId}#documents`, `/erp/transport/vehicles/${vehicleId}`] : [];
+      if (crewId) links.push(`/erp/transport/crew/${crewId}`);
+      if (links.length) ledger.record("notification", ...(await discoverIds(db, ledger, "notification", [{ column: "link", in: links }])));
+      const stages = [30, 7, 0];
+      const markerKeys = [...docIds.flatMap((d) => stages.map((t) => `vehdoc:${d}:${t}`)), ...(crewId ? stages.map((t) => `crewlic:${crewId}:${iso(20)}:${t}`) : [])];
+      if (markerKeys.length) ledger.record("staff_alert_marker", ...(await discoverIds(db, ledger, "staff_alert_marker", [{ column: "alert_key", in: markerKeys }])));
+      // The narrow custom role this run created (exact key, created after the run started).
+      ledger.record("role", ...(await discoverIds(db, ledger, "role", [{ column: "key", in: [`${run.toUpperCase()}_NARROW`] }])));
+      // Exact ids only: the ledger's rows and the rows that hang off them (crew, vehicle documents and files, the guardian
+      // created in this run, …). The run's users go under the Super Admin guard lock, as before.
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      m.setStorageDriverForTests(undefined);
+      await prisma.$disconnect();
+    }
   }, 120_000);
 
   it("recipients: staff accounts holding transport.read at ALL — never a portal account, never a non-holder", async () => {
@@ -142,8 +159,8 @@ describe.skipIf(!enabled)("Transport 7A-M3 alerts + staff inbox (integration)", 
     expect(await m.countStaffUnread(after)).toBe(0);
     // A custom role holding transport.read only at ASSIGNED: not a recipient (and the inbox would hide the rows).
     const perm = await m.prisma.permission.findUniqueOrThrow({ where: { key: "transport.read" } });
-    const narrow = await m.prisma.role.create({ data: { key: `${run.toUpperCase()}_NARROW`, name: `Synthetic narrow ${run}`, permissions: { create: { permissionId: perm.id, scope: "ASSIGNED" } } } });
-    const narrowUser = await m.prisma.user.create({ data: { username: `${run}-narrow`, displayName: "Synthetic narrow", passwordHash: "x", roles: { create: { roleId: narrow.id } } } });
+    const narrow = own("role", await m.prisma.role.create({ data: { key: `${run.toUpperCase()}_NARROW`, name: `Synthetic narrow ${run}`, permissions: { create: { permissionId: perm.id, scope: "ASSIGNED" } } } }));
+    const narrowUser = own("user", await m.prisma.user.create({ data: { username: `${run}-narrow`, displayName: "Synthetic narrow", passwordHash: "x", roles: { create: { roleId: narrow.id } } } }));
     expect(await m.permissionHolderIdsTx(m.prisma, "transport.read")).not.toContain(narrowUser.id);
     // Pending password change: no permissions → empty inbox, count 0, open refused.
     await m.prisma.user.update({ where: { id: managerId }, data: { mustChangePassword: true } });
@@ -158,7 +175,8 @@ describe.skipIf(!enabled)("Transport 7A-M3 alerts + staff inbox (integration)", 
     const soonKeys = [`vehdoc:${docSoon}:0`, `vehdoc:${docSoon}:7`];
     expect((await m.prisma.staffAlertMarker.findMany({ where: { alertKey: { in: soonKeys } } })).length).toBe(2);
     // Simulate the retention delete of every notification row of our document (all recipients).
-    await m.prisma.notification.deleteMany({ where: { dedupeKey: { startsWith: `vehdoc:${docSoon}:` } } });
+    // Exact keys: every alert stage (DEFAULT_ALERT_DAYS 30 / 7 / 0) of our document, for all recipients.
+    await m.prisma.notification.deleteMany({ where: { dedupeKey: { in: [30, 7, 0].map((t) => `vehdoc:${docSoon}:${t}`) } } });
     const res = await m.runTransportDailyAlerts(new Date(T0 + 95 * DAY)); // long expired: threshold 0 again
     expect(res.alreadySent).toBeGreaterThanOrEqual(1);
     expect(await m.prisma.notification.count({ where: { dedupeKey: { startsWith: `vehdoc:${docSoon}:` } } })).toBe(0);

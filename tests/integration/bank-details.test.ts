@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
-import { linkTeachingEmployee, removeStaffFixtures } from "./staff-fixture";
+import { ledgerUserSteps, protectedCleanup } from "./run-cleanup";
+import { prismaRunner, RunLedger } from "./run-ledger";
+import { linkTeachingEmployee, staffFixtureSteps } from "./staff-fixture";
 
 /**
  * Phase 3C (P8) PAN / bank details against real Postgres (Neon Test branch only, behind the S-05 target guard; skipped
@@ -30,24 +32,33 @@ describe.skipIf(!enabled)("PAN / bank details (integration)", () => {
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const u = await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    ledger!.record("user", u.id);
+    return u;
   }
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these. */
+  let ledger: RunLedger | undefined;
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "bank-details");
     const h = await user("hr", "HR_MANAGER");
-    await linkTeachingEmployee(m.prisma, tag, h.id, { staffType: "NON_TEACHING" });
-    empA = await linkTeachingEmployee(m.prisma, tag, (await user("a", "TEACHER")).id);
-    empB = await linkTeachingEmployee(m.prisma, tag, (await user("b", "TEACHER")).id);
+    await linkTeachingEmployee(m.prisma, tag, h.id, { staffType: "NON_TEACHING", ledger });
+    empA = await linkTeachingEmployee(m.prisma, tag, (await user("a", "TEACHER")).id, { ledger });
+    empB = await linkTeachingEmployee(m.prisma, tag, (await user("b", "TEACHER")).id, { ledger });
     hr = (await m.validateSessionToken((await m.createSession(h.id, { long: false })).token))!;
   }, 120_000);
 
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    await removeStaffFixtures(prisma, tag);
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      await protectedCleanup(db, ledger, [...(await staffFixtureSteps(db, ledger)), ...(await ledgerUserSteps(db, ledger))]);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 120_000);
 
   it("stores ciphertext + HMAC (never plaintext), shows masked values, audits change flags only", async () => {

@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
-import { linkTeachingEmployee, removeStaffFixtures } from "./staff-fixture";
+import { protectedCleanup } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
+import { linkTeachingEmployee } from "./staff-fixture";
 
 /**
  * Phase 7F-M3 — opening stock and asset register imports against real Postgres (Test branch only; needs the 7D
@@ -21,6 +24,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("inventory imports (integration)", () => {
   const run = `ii${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = `${run.toUpperCase()}/PC`;
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
   let admin: Ctx, principal: Ctx;
@@ -28,39 +38,36 @@ describe.skipIf(!enabled)("inventory imports (integration)", () => {
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
   const csv = (header: readonly string[], rows: string[][], name: string) => ({ bytes: new TextEncoder().encode(m.toCsv([...header], rows)), fileName: name });
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "inventory-import");
     const adminUser = await user("adm", "SCHOOL_ADMIN");
     admin = await login(adminUser.id);
     principal = await login((await user("prin", "PRINCIPAL")).id);
-    const staffId = await linkTeachingEmployee(m.prisma, run, adminUser.id, { staffType: "NON_TEACHING" });
+    const staffId = await linkTeachingEmployee(m.prisma, run, adminUser.id, { ledger: ledger!, staffType: "NON_TEACHING" });
     staffCode = (await m.prisma.employee.findUniqueOrThrow({ where: { id: staffId }, select: { employeeCode: true } })).employeeCode;
-    const consumables = (await m.createInventoryCategory(admin, { name: `${run} stationery`, kind: "CONSUMABLE" })).id;
-    await m.createInventoryCategory(admin, { name: `${run} computers`, kind: "ASSET" });
-    store = (await m.createInventoryLocation(admin, { name: `${run} main store`, kind: "STORE" })).id;
+    const consumables = (own("inventory_category", await m.createInventoryCategory(admin, { name: `${run} stationery`, kind: "CONSUMABLE" }))).id;
+    own("inventory_category", await m.createInventoryCategory(admin, { name: `${run} computers`, kind: "ASSET" }));
+    store = (own("inventory_location", await m.createInventoryLocation(admin, { name: `${run} main store`, kind: "STORE" }))).id;
     item = (await m.createInventoryItem(admin, { categoryId: consumables, name: `${run} chalk`, unit: "pcs", reorderLevel: null })).id;
   }, 300_000);
 
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    const items = (await prisma.inventoryItem.findMany({ where: { name: { startsWith: run } }, select: { id: true } })).map((i) => i.id);
-    await prisma.inventoryMovement.deleteMany({ where: { itemId: { in: items } } });
-    await prisma.inventoryStock.deleteMany({ where: { itemId: { in: items } } });
-    await prisma.inventoryItem.deleteMany({ where: { id: { in: items } } });
-    const assetIds = (await prisma.asset.findMany({ where: { name: { startsWith: run } }, select: { id: true } })).map((a) => a.id);
-    await prisma.assetEvent.deleteMany({ where: { assetId: { in: assetIds } } });
-    await prisma.asset.deleteMany({ where: { id: { in: assetIds } } });
-    await prisma.inventoryCategory.deleteMany({ where: { name: { startsWith: run } } });
-    await prisma.inventoryLocation.deleteMany({ where: { name: { startsWith: run } } });
-    await removeStaffFixtures(prisma, run);
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger)).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 300_000);
 
   it("opening stock: preview writes nothing; confirm records receipts; a re-upload is all skipped; a changed file is refused", async () => {

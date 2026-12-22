@@ -1,10 +1,12 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { idStep, protectedCleanup } from "./run-cleanup";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * S-15 purge job against real Postgres (Test branch only, behind the S-05 guard) with the in-memory storage driver.
  * Skips itself until migration 20261118000100 (stored_file.purged_at) is applied to Test. Synthetic rows only,
- * removed afterwards (audit rows kept).
+ * removed afterwards by exact id (only rows this run created; audit rows kept).
  * NOTE (review before the first M6 run): the job is school-wide by design, so on Test it also marks OTHER retired
  * stored_file rows older than 30 days as purged (their blobs aren't in the memory driver; delete is idempotent).
  */
@@ -29,7 +31,8 @@ const migrated = enabled
 describe.skipIf(!enabled)("S-15 purge job (integration)", () => {
   describe.skipIf(!migrated)("after migration 20261118000100", () => {
     const run = `fp${Date.now().toString(36)}`;
-    const ids: string[] = [];
+    /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these. */
+    let ledger: RunLedger | undefined;
     const now = new Date();
     const daysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000);
     const actor = { userId: null, label: `system:test-${run}` };
@@ -58,13 +61,23 @@ describe.skipIf(!enabled)("S-15 purge job (integration)", () => {
         },
         select: { id: true, storageKey: true },
       });
-      ids.push(row.id);
+      ledger!.record("stored_file", row.id);
       return row;
     }
 
+    beforeAll(async () => {
+      ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "files-purge");
+    });
+
     afterAll(async () => {
-      await m.prisma.storedFile.deleteMany({ where: { id: { in: ids } } });
-      await m.prisma.$disconnect();
+      try {
+        if (!ledger) return;
+        const db = prismaRunner(m.prisma);
+        // Second marker besides the ledger: each row's owner_id is this run's id.
+        await protectedCleanup(db, ledger, [await idStep(db, ledger, "stored_file", ledger.ids("stored_file"), [{ column: "owner_id", in: [run] }])]);
+      } finally {
+        await m.prisma.$disconnect();
+      }
     });
 
     it("dry run writes nothing; apply purges only files retired ≥ 30 days ago, keeps the row, audits ids; idempotent; CHECK holds", async () => {

@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
-import { linkTeachingEmployee, removeStaffFixtures } from "./staff-fixture";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
+import { linkTeachingEmployee } from "./staff-fixture";
 
 /**
  * Phase 3C-M3 payroll runs against real Postgres (Neon Test branch only, behind the S-05 target guard; skipped without
@@ -12,6 +15,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/modules/payroll/runs.service")),
@@ -23,6 +27,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("payroll runs (integration)", () => {
   const run = `pr${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const Y = 1950 + Math.floor(Math.random() * 40);
   const MONTH = `${Y}-03`;
@@ -36,7 +47,7 @@ describe.skipIf(!enabled)("payroll runs (integration)", () => {
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const ctxOf = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
   /** Every working day of the month (Sundays off) → PRESENT, except the dates given. */
@@ -53,17 +64,18 @@ describe.skipIf(!enabled)("payroll runs (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "payroll-runs");
     const [h, p, a, ta, tb] = [await user("hr", "HR_MANAGER"), await user("pr", "PRINCIPAL"), await user("acc", "ACCOUNTANT"), await user("ta", "TEACHER"), await user("tb", "TEACHER")];
-    await linkTeachingEmployee(m.prisma, tag, h.id, { staffType: "NON_TEACHING" });
-    await linkTeachingEmployee(m.prisma, tag, p.id);
-    await linkTeachingEmployee(m.prisma, tag, a.id, { staffType: "NON_TEACHING" });
-    empA = await linkTeachingEmployee(m.prisma, tag, ta.id);
-    empB = await linkTeachingEmployee(m.prisma, tag, tb.id);
+    await linkTeachingEmployee(m.prisma, tag, h.id, { ledger: ledger!, staffType: "NON_TEACHING" });
+    await linkTeachingEmployee(m.prisma, tag, p.id, { ledger: ledger! });
+    await linkTeachingEmployee(m.prisma, tag, a.id, { ledger: ledger!, staffType: "NON_TEACHING" });
+    empA = await linkTeachingEmployee(m.prisma, tag, ta.id, { ledger: ledger! });
+    empB = await linkTeachingEmployee(m.prisma, tag, tb.id, { ledger: ledger! });
     await m.prisma.employee.updateMany({ where: { id: { in: [empA, empB] } }, data: { dob: d("1940-01-01"), joiningDate: d("1941-01-01") } });
     [hr, principal, accountant] = [await ctxOf(h.id), await ctxOf(p.id), await ctxOf(a.id)];
     superAdmin = await ctxOf((await user("sa", "SUPER_ADMIN")).id);
     teacherA = await ctxOf(ta.id);
-    structureId = (await m.prisma.salaryStructure.create({ data: { name: `${run} Basic only`, nameKey: `${run} basic only` } })).id;
+    structureId = (own("salary_structure", await m.prisma.salaryStructure.create({ data: { name: `${run} Basic only`, nameKey: `${run} basic only` } }))).id;
     const s = await m.prisma.schoolSetting.findFirst({ select: { weeklyOff: true, payrollDayBasis: true } });
     settingsBefore = s ? { weeklyOff: s.weeklyOff, payrollDayBasis: s.payrollDayBasis } : null;
     await m.prisma.schoolSetting.updateMany({ data: { weeklyOff: { days: [0], saturdays: [] }, payrollDayBasis: null } });
@@ -72,23 +84,21 @@ describe.skipIf(!enabled)("payroll runs (integration)", () => {
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    await prisma.attendancePeriodLock.deleteMany({ where: { month: d(`${MONTH}-01`) } });
-    const runs = await prisma.payrollRun.findMany({ where: { month: d(`${MONTH}-01`) }, select: { id: true } });
-    await prisma.salaryPayment.deleteMany({ where: { slip: { runId: { in: runs.map((r) => r.id) } } } });
-    await prisma.payrollAdjustment.deleteMany({ where: { slip: { runId: { in: runs.map((r) => r.id) } } } });
-    await prisma.payrollSlip.deleteMany({ where: { runId: { in: runs.map((r) => r.id) } } });
-    await prisma.payrollRun.deleteMany({ where: { id: { in: runs.map((r) => r.id) } } });
-    await prisma.employeeAttendance.deleteMany({ where: { employeeId: { in: [empA, empB].filter(Boolean) } } });
-    await prisma.employeeSalary.deleteMany({ where: { structureId } });
-    await prisma.salaryStructure.deleteMany({ where: { id: structureId } });
-    if (settingsBefore) {
-      await prisma.schoolSetting.updateMany({
-        data: { weeklyOff: (settingsBefore.weeklyOff ?? { days: [], saturdays: [] }) as object, payrollDayBasis: settingsBefore.payrollDayBasis as "WORKING_DAYS" | "CALENDAR_DAYS" | null },
-      });
+    try {
+      // Shared Test settings back as they were (weekly off, payroll day basis) — only if beforeAll read them.
+      if (settingsBefore) {
+        await prisma.schoolSetting.updateMany({
+          data: { weeklyOff: (settingsBefore.weeklyOff ?? { days: [], saturdays: [] }) as object, payrollDayBasis: settingsBefore.payrollDayBasis as "WORKING_DAYS" | "CALENDAR_DAYS" | null },
+        });
+      }
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only — never "every run of month M": the ledger's rows (users, staff fixtures, structure) and the rows that
+      // hang off them (salaries, runs the run's users prepared, slips, adjustments, payments, attendance, the period lock).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
     }
-    await removeStaffFixtures(prisma, tag);
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
   }, 180_000);
 
   it("creates one run per month; never for a future month", async () => {

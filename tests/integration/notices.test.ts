@@ -1,5 +1,8 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 import { FIXTURE_DOB, freeFixtureYear } from "./fixture-year";
 
 /**
@@ -14,6 +17,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/modules/settings/settings.service")),
@@ -28,6 +32,13 @@ const FIXTURE_YEAR = enabled ? await freeFixtureYear(m.prisma, 1) : 2000;
 
 describe.skipIf(!enabled)("notices (integration)", () => {
   const run = `n6c${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const year = FIXTURE_YEAR; // a free past year on Test (fixture-year.ts)
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -43,12 +54,12 @@ describe.skipIf(!enabled)("notices (integration)", () => {
 
   async function staff(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    const u = await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const u = own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
     return (await m.validateSessionToken((await m.createSession(u.id, { long: false })).token))!;
   }
   async function parentOf(suffix: string, guardianId: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: "PARENT" } });
-    const u = await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", privacyConsentAt: new Date(), privacyConsentVersion: "1", guardianId, roles: { create: { roleId: role.id } } } });
+    const u = own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", privacyConsentAt: new Date(), privacyConsentVersion: "1", guardianId, roles: { create: { roleId: role.id } } } }));
     return (await m.validateSessionToken((await m.createSession(u.id, { long: false })).token))!;
   }
   const appVersion = async (id: string) => (await m.prisma.admissionApplication.findUniqueOrThrow({ where: { id }, select: { version: true } })).version;
@@ -74,10 +85,11 @@ describe.skipIf(!enabled)("notices (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "notices");
     [root, principal, officer, teacher, accountant] = await Promise.all([staff("root", "SUPER_ADMIN"), staff("pr", "PRINCIPAL"), staff("ao", "ADMISSION_OFFICER"), staff("ct", "CLASS_TEACHER"), staff("ac", "ACCOUNTANT")]);
-    sessionId = (await m.createAcademicSession(root, { name: `${year}-${String((year + 1) % 100).padStart(2, "0")}`, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` })).id;
+    sessionId = (own("academic_session", await m.createAcademicSession(root, { name: `${year}-${String((year + 1) % 100).padStart(2, "0")}`, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` }))).id;
     await m.changeAcademicSessionStatus(root, sessionId, "ACTIVE");
-    classId = (await m.createClass(root, { code: `${tag}-N`, name: `${run} Class N`, numericLevel: 5, displayOrder: 0, defaultSectionCapacity: null }))!.id;
+    classId = (own("school_class", await m.createClass(root, { code: `${tag}-N`, name: `${run} Class N`, numericLevel: 5, displayOrder: 0, defaultSectionCapacity: null })))!.id;
     [sectionA, sectionB] = (await m.createSectionsBulk(root, { academicSessionId: sessionId, classId, names: ["A", "B"], capacity: 40 })).map((s) => s.id);
     // Fixture: the class teacher leads section A (the assignment service needs an employee record; not under test here).
     await m.prisma.section.update({ where: { id: sectionA }, data: { classTeacherId: teacher.userId } });
@@ -89,6 +101,20 @@ describe.skipIf(!enabled)("notices (integration)", () => {
     parentA2 = await parentOf("pa2", a.otherGuardianId!);
     parentB = await parentOf("pb", kid.B.guardianId);
   }, 480_000); // several admissions through the full flow, one Neon round trip per step
+
+  afterAll(async () => {
+    const { prisma } = m;
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only (this suite used to leave its rows on Test): the ledger's rows and the rows that hang off them —
+      // notices, reads, applications, students, guardians created in this run, family accounts, sessions, … Counters stay.
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
+  }, 300_000);
 
   it("a section notice reaches that section's families only; a class notice every section of the class", async () => {
     await published(principal, { title: `${run} section A`, audience: "FAMILIES", scope: "SECTION", targetIds: [sectionA] });
@@ -218,7 +244,7 @@ describe.skipIf(!enabled)("notices (integration)", () => {
     const n = await m.prisma.notice.create({ data: { ...base, audience: "FAMILIES", scope: "SECTION" } });
     await expect(m.prisma.noticeTarget.create({ data: { noticeId: n.id, academicSessionId: sessionId, scope: "CLASS", classId } })).rejects.toThrow(); // scope mismatch
     await expect(m.prisma.noticeTarget.create({ data: { noticeId: n.id, academicSessionId: sessionId, scope: "SECTION", classId } })).rejects.toThrow(); // kind CHECK
-    const other = (await m.createAcademicSession(root, { name: `${year + 30}-${String((year + 31) % 100).padStart(2, "0")}`, startDate: `${year + 30}-04-01`, endDate: `${year + 31}-03-31` })).id;
+    const other = (own("academic_session", await m.createAcademicSession(root, { name: `${year + 30}-${String((year + 31) % 100).padStart(2, "0")}`, startDate: `${year + 30}-04-01`, endDate: `${year + 31}-03-31` }))).id;
     await expect(m.prisma.noticeTarget.create({ data: { noticeId: n.id, academicSessionId: other, scope: "SECTION", sectionId: sectionA } })).rejects.toThrow(); // other session
     await m.prisma.notice.delete({ where: { id: n.id } });
   });

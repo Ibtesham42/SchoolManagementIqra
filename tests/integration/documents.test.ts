@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 import { bigintSafe } from "../bigint-json";
 
 /**
@@ -27,6 +30,13 @@ const PDF = Buffer.from("%PDF-1.7\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n
 
 describe.skipIf(!enabled)("generated documents (integration)", () => {
   const run = `gd${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   let adminCtx: Awaited<ReturnType<typeof m.validateSessionToken>>;
   let teacherCtx: Awaited<ReturnType<typeof m.validateSessionToken>>;
   let principalCtx: Awaited<ReturnType<typeof m.validateSessionToken>>;
@@ -42,28 +52,33 @@ describe.skipIf(!enabled)("generated documents (integration)", () => {
     m.setStorageDriverForTests(new m.MemoryDriver());
     // KI-044: full catalog (82 / 13 / 271) in one batched transaction, verified exactly — no user, no Super Admin.
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "documents");
     const [admin, teacher, principal] = await Promise.all([
       prisma.role.findUniqueOrThrow({ where: { key: "SCHOOL_ADMIN" } }),
       prisma.role.findUniqueOrThrow({ where: { key: "TEACHER" } }),
       prisma.role.findUniqueOrThrow({ where: { key: "PRINCIPAL" } }),
     ]);
-    const a = await prisma.user.create({ data: { username: `${run}-adm`, displayName: "Admin", passwordHash: "x", roles: { create: { roleId: admin.id } } } });
-    const t = await prisma.user.create({ data: { username: `${run}-t`, displayName: "Teacher", passwordHash: "x", roles: { create: { roleId: teacher.id } } } });
+    const a = own("user", await prisma.user.create({ data: { username: `${run}-adm`, displayName: "Admin", passwordHash: "x", roles: { create: { roleId: admin.id } } } }));
+    const t = own("user", await prisma.user.create({ data: { username: `${run}-t`, displayName: "Teacher", passwordHash: "x", roles: { create: { roleId: teacher.id } } } }));
     adminCtx = await ctxFor(a.id);
     teacherCtx = await ctxFor(t.id);
-    const p = await prisma.user.create({ data: { username: `${run}-p`, displayName: "Principal", passwordHash: "x", roles: { create: { roleId: principal.id } } } });
+    const p = own("user", await prisma.user.create({ data: { username: `${run}-p`, displayName: "Principal", passwordHash: "x", roles: { create: { roleId: principal.id } } } }));
     principalCtx = await ctxFor(p.id);
   });
 
   afterAll(async () => {
     const { prisma } = m;
-    const docs = await prisma.generatedDocument.findMany({ where: { id: { in: issuedIds } }, select: { fileId: true } });
-    await prisma.generatedDocument.deleteMany({ where: { id: { in: issuedIds } } });
-    await prisma.storedFile.deleteMany({ where: { id: { in: docs.map((d) => d.fileId!).filter(Boolean) } } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    m.setStorageDriverForTests(undefined);
-    await prisma.$disconnect();
-  });
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them, incl. the documents' stored files (memory driver).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger)).steps);
+    } finally {
+      m.setStorageDriverForTests(undefined);
+      await prisma.$disconnect();
+    }
+  }, 120_000);
 
   async function issue(subjectId: string) {
     let printed = "";

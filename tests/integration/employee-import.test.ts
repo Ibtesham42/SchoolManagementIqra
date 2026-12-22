@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { absentCounterKeys, counterStep, discoverIds, protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 7F-M2 — go-live staff import against the Test branch. Needs NO new migration (existing tables only). Covers:
@@ -10,6 +13,7 @@ import { integrationEnabled } from "../test-scope";
 const enabled = integrationEnabled();
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/lib/csv")),
@@ -24,6 +28,15 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("staff import (integration)", () => {
   const run = `ei${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Sequence-counter keys that did not exist before this run (read in beforeAll). */
+  let createdCounters: string[] = [];
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const letters = (s: string) => s.replace(/[0-9]/g, (d) => "abcdefghij"[Number(d)]!);
   const surname = `Synth${letters(run)}`;
@@ -39,7 +52,7 @@ describe.skipIf(!enabled)("staff import (integration)", () => {
   }
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const rowOf = (i: number, over: Record<string, string> = {}) => {
     const cells: Record<string, string> = {
@@ -61,28 +74,33 @@ describe.skipIf(!enabled)("staff import (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "employee-import");
     const [root, h, t] = await Promise.all([user("root", "SUPER_ADMIN"), user("hr", "HR_MANAGER"), user("t", "TEACHER")]);
     [admin, hr, teacher] = await Promise.all([ctxFor(root.id), ctxFor(h.id), ctxFor(t.id)]);
     deptCode = `D${tag}`;
     desigCode = `G${tag}`;
-    await m.createDepartment(admin, { code: deptCode, name: `Synthetic dept ${run}` });
-    await m.createDesignation(admin, { code: desigCode, name: `Synthetic desig ${run}`, staffType: "NON_TEACHING" });
+    own("department", await m.createDepartment(admin, { code: deptCode, name: `Synthetic dept ${run}` }));
+    own("designation", await m.createDesignation(admin, { code: desigCode, name: `Synthetic desig ${run}`, staffType: "NON_TEACHING" }));
     const settings = await m.readEmployeeSettings(m.prisma);
     const format = settings.employeeCodeFormat ?? m.DEFAULT_EMPLOYEE_CODE_FORMAT;
     keys.add(m.sequenceKey(m.EMPLOYEE_CODE_SEQUENCE, format, { code: settings.shortCode ?? undefined, year }));
+    // Only a counter key absent now may be removed afterwards (an existing counter is never lowered or removed).
+    createdCounters = await absentCounterKeys(prismaRunner(m.prisma), [...keys]);
   }, 120_000);
 
   afterAll(async () => {
     const { prisma } = m;
-    const staff = await prisma.employee.findMany({ where: { lastName: surname }, select: { id: true } });
-    const ids = staff.map((s) => s.id);
-    await prisma.employeeServiceEvent.deleteMany({ where: { employeeId: { in: ids } } });
-    await prisma.employee.deleteMany({ where: { id: { in: ids } } });
-    await prisma.department.deleteMany({ where: { code: deptCode } });
-    await prisma.designation.deleteMany({ where: { code: desigCode } });
-    await prisma.sequenceCounter.deleteMany({ where: { key: { in: [...keys] } } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Imported staff carry this run's exact surname (created in this run): recorded by exact id before planning.
+      ledger.record("employee", ...(await discoverIds(db, ledger, "employee", [{ column: "last_name", in: [surname] }])));
+      const plan = await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) });
+      await protectedCleanup(db, ledger, [...plan.steps, await counterStep(db, createdCounters)]);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 120_000);
 
   it("a Teacher is refused", async () => {

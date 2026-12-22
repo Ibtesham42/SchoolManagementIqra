@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 6C-M3 — UPI payment intimation against real Postgres (PHASE_6_PLAN.md §6 6C-M3). PENDING until KI-059 and
@@ -12,6 +15,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/lib/format")),
@@ -26,6 +30,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("payment claims (integration)", () => {
   const run = `pc${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const iso = (x: Date) => x.toISOString().slice(0, 10);
   const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
@@ -43,7 +54,7 @@ describe.skipIf(!enabled)("payment claims (integration)", () => {
 
   async function user(suffix: string, roleKey: string, extra: Record<string, unknown> = {}) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...extra, roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", ...extra, roles: { create: { roleId: role.id } } } }));
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
   async function pupil(n: number, sectionId: string, start: Date) {
@@ -58,6 +69,7 @@ describe.skipIf(!enabled)("payment claims (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "payment-claims");
     accountant = await login((await user("acc", "ACCOUNTANT")).id);
     accountant2 = await login((await user("acc2", "ACCOUNTANT")).id);
     admin = await login((await user("sa", "SCHOOL_ADMIN")).id);
@@ -69,8 +81,8 @@ describe.skipIf(!enabled)("payment claims (integration)", () => {
     window = { today, leaverAccessDays: 180 };
     const start = new Date(d(today).getTime() - 90 * 86_400_000);
     const end = new Date(d(today).getTime() + 200 * 86_400_000);
-    sessionId = (await m.prisma.academicSession.create({ data: { name: `${run}-now`, startDate: start, endDate: end, status: "ACTIVE" } })).id;
-    classId = (await m.prisma.schoolClass.create({ data: { code: `${tag}C5`, name: `${run} five`, nameKey: `${run} five`, numericLevel: 5 } })).id;
+    sessionId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-now`, startDate: start, endDate: end, status: "ACTIVE" } }))).id;
+    classId = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C5`, name: `${run} five`, nameKey: `${run} five`, numericLevel: 5 } }))).id;
     const sectionId = (await m.prisma.section.create({ data: { academicSessionId: sessionId, classId, name: "A", nameKey: "a", code: `${tag}C5-A`, capacity: 40 } })).id;
     const a = await pupil(1, sectionId, start);
     const b = await pupil(2, sectionId, start);
@@ -79,7 +91,7 @@ describe.skipIf(!enabled)("payment claims (integration)", () => {
     parent = await login((await user("pa", "PARENT", { guardianId: a.guardianId, privacyConsentAt: new Date(), privacyConsentVersion: "1" })).id);
     otherParent = await login((await user("pb", "PARENT", { guardianId: b.guardianId, privacyConsentAt: new Date(), privacyConsentVersion: "1" })).id);
     studentAccount = await login((await user("st", "STUDENT", { studentId, privacyConsentAt: new Date(), privacyConsentVersion: "1" })).id);
-    const tui = (await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" }))!.id;
+    const tui = (own("fee_category", await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" })))!.id;
     const q1 = (await m.createFeeInstallment(accountant, { academicSessionId: sessionId, name: "Q1", dueOn: iso(new Date(d(today).getTime() - 30 * 86_400_000)), sortOrder: 0 }))!.id;
     await m.createFeeStructure(accountant, { academicSessionId: sessionId, classId, name: "Five", items: [{ categoryId: tui, installmentId: q1, amount: "3000.00" }] });
     await m.issueInvoices(accountant, { academicSessionId: sessionId, classId, installmentId: q1 });
@@ -88,48 +100,34 @@ describe.skipIf(!enabled)("payment claims (integration)", () => {
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    const ids = [studentId, otherStudentId].filter((x): x is string => !!x); // beforeAll may have stopped early
-    await prisma.notification.deleteMany({ where: { user: { username: { startsWith: run } } } });
-    await prisma.feePaymentClaim.deleteMany({ where: { studentId: { in: ids } } });
-    await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`ALTER TABLE fee_payment_allocation DISABLE TRIGGER fee_payment_allocation_immutable`;
-      await tx.$executeRaw`ALTER TABLE fee_payment DISABLE TRIGGER fee_payment_immutable`;
-      await tx.feePaymentAllocation.deleteMany({ where: { studentId: { in: ids } } });
-      await tx.feePayment.deleteMany({ where: { studentId: { in: ids } } });
-      await tx.$executeRaw`ALTER TABLE fee_payment ENABLE TRIGGER fee_payment_immutable`;
-      await tx.$executeRaw`ALTER TABLE fee_payment_allocation ENABLE TRIGGER fee_payment_allocation_immutable`;
-    });
-    await prisma.feeInvoiceItem.deleteMany({ where: { invoice: { academicSessionId: sessionId } } });
-    await prisma.feeInvoice.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.feeStructure.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.feeInstallment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.feeCategory.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.schoolSetting.updateMany({ where: { id: "default" }, data: { features: (portalBefore ?? {}) as object } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    const runGuardians = (await prisma.studentGuardian.findMany({ where: { studentId: { in: ids } }, select: { guardianId: true } })).map((l) => l.guardianId);
-    await prisma.studentGuardian.deleteMany({ where: { studentId: { in: ids } } });
-    await prisma.guardian.deleteMany({ where: { id: { in: runGuardians } } }); // only this run's (never other suites' leftovers)
-    await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.student.deleteMany({ where: { id: { in: ids } } });
-    await prisma.section.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.schoolClass.deleteMany({ where: { id: classId } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    const s = await prisma.schoolSetting.findUnique({ where: { id: "default" }, select: { idFormats: true } });
-    if (s) {
-      const f = { ...((s.idFormats ?? {}) as Record<string, unknown>) };
-      for (const k of ["feeReceipt", "feeInvoice"] as const) {
-        if (formatsBefore[k]) f[k] = formatsBefore[k];
-        else delete f[k];
+    try {
+      // Shared Test settings back as they were (portal feature, then receipt / invoice number formats).
+      await prisma.schoolSetting.updateMany({ where: { id: "default" }, data: { features: (portalBefore ?? {}) as object } });
+      const s = await prisma.schoolSetting.findUnique({ where: { id: "default" }, select: { idFormats: true } });
+      if (s) {
+        const f = { ...((s.idFormats ?? {}) as Record<string, unknown>) };
+        for (const k of ["feeReceipt", "feeInvoice"] as const) {
+          if (formatsBefore[k]) f[k] = formatsBefore[k];
+          else delete f[k];
+        }
+        await prisma.schoolSetting.update({ where: { id: "default" }, data: { idFormats: f as object } });
       }
-      await prisma.schoolSetting.update({ where: { id: "default" }, data: { idFormats: f as object } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (claims, receipts and allocations with the trigger
+      // off in one transaction, notifications to this run's users, guardians created in this run, …).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
     }
-    await prisma.$disconnect();
   }, 180_000);
 
   // The parents' 5-claims-a-day limit lives in the database; the cases below submit more than 5 as one parent.
   beforeEach(async () => {
-    const { RULES, subjectPrefix } = await import("@/lib/rate-limit");
-    for (const ctx of [parent, otherParent]) if (ctx) await m.prisma.rateLimitBucket.deleteMany({ where: { key: { startsWith: subjectPrefix(RULES.paymentClaim, ctx.userId) } } });
+    // The app's own per-subject reset: the subject is this run's parent account (its exact user id), so only that
+    // account's claim buckets are touched.
+    const { RULES, resetSubject } = await import("@/lib/rate-limit");
+    for (const ctx of [parent, otherParent]) if (ctx) await resetSubject(RULES.paymentClaim, ctx.userId);
   });
 
   it("only the child's parent may use the page; students, staff and other families get the same NotFound", async () => {

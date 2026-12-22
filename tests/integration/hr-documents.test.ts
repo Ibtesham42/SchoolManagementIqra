@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 3A M4b — staff documents and photo against real Postgres (Test branch only, behind the S-05 guard) with the
- * in-memory storage driver. Synthetic data only; removed in afterAll except audit rows and shared counter rows.
+ * in-memory storage driver. Synthetic data only; removed in afterAll by exact id (only rows this run created) except audit rows and shared counter rows.
  */
 const enabled = integrationEnabled();
 
@@ -24,6 +27,13 @@ const m = enabled
 
 describe.skipIf(!enabled)("HR staff documents (integration)", () => {
   const run = `hx${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
   let root: Ctx, hr: Ctx, librarian: Ctx;
@@ -43,19 +53,20 @@ describe.skipIf(!enabled)("HR staff documents (integration)", () => {
     });
     return m.prisma.$transaction(async (tx) => {
       if (roleKey === "SUPER_ADMIN") await m.lockSuperAdminGuard(tx);
-      return tx.user.create({
+      return own("user", await tx.user.create({
         data: {
           username: `${run}-${suffix}`,
           displayName: `Synthetic ${suffix}`,
           passwordHash: "x",
           roles: { create: { roleId: role.id } },
         },
-      });
+      }));
     });
   }
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "hr-documents");
     driver = new m.MemoryDriver();
     m.setStorageDriverForTests(driver);
     const sharp = (await import("sharp")).default;
@@ -73,20 +84,20 @@ describe.skipIf(!enabled)("HR staff documents (integration)", () => {
       user("staff", "ACCOUNTANT"),
     ]);
     // KI-069: verifying documents needs the verifier's own login linked to a staff record.
-    await (await import("./staff-fixture")).linkTeachingEmployee(m.prisma, tag, h.id, { staffType: "NON_TEACHING" });
+    await (await import("./staff-fixture")).linkTeachingEmployee(m.prisma, tag, h.id, { ledger: ledger!, staffType: "NON_TEACHING" });
     [root, hr, librarian] = await Promise.all(
       [r, h, lib].map((u) => ctxFor(u.id)),
     );
     staffUserId = staff.id;
-    const dept = (await m.createDepartment(hr, {
+    const dept = (own("department", await m.createDepartment(hr, {
       code: `${tag}-D`,
       name: `${run} Dept`,
-    }))!.id;
-    const desig = (await m.createDesignation(hr, {
+    })))!.id;
+    const desig = (own("designation", await m.createDesignation(hr, {
       code: `${tag}-C`,
       name: `${run} Clerk`,
       staffType: "NON_TEACHING",
-    }))!.id;
+    })))!.id;
     for (let i = 0; i < 2; i++) {
       const { id } = await m.registerEmployee(hr, {
         firstName: "Synthetic",
@@ -115,37 +126,18 @@ describe.skipIf(!enabled)("HR staff documents (integration)", () => {
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    m.setStorageDriverForTests(undefined);
-    await (await import("./staff-fixture")).removeStaffFixtures(prisma, tag);
-    const docs = await prisma.employeeDocument.findMany({
-      where: { employeeId: { in: employeeIds } },
-      select: { fileId: true },
-    });
-    await prisma.user.updateMany({
-      where: { employeeId: { in: employeeIds } },
-      data: { employeeId: null },
-    });
-    await prisma.employeeDocument.deleteMany({
-      where: { employeeId: { in: employeeIds } },
-    });
-    await prisma.storedFile.deleteMany({
-      where: { id: { in: docs.map((d) => d.fileId) } },
-    });
-    await prisma.employeeServiceEvent.deleteMany({
-      where: { employeeId: { in: employeeIds } },
-    });
-    await prisma.employee.deleteMany({ where: { id: { in: employeeIds } } });
-    await prisma.designation.deleteMany({
-      where: { code: { startsWith: `${tag}-` } },
-    });
-    await prisma.department.deleteMany({
-      where: { code: { startsWith: `${tag}-` } },
-    });
-    await prisma.$transaction(async (tx) => {
-      await m.lockSuperAdminGuard(tx);
-      await tx.user.deleteMany({ where: { username: { startsWith: run } } });
-    });
-    await prisma.$disconnect();
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the employees this run registered, the ledger's rows and the rows that hang off them (service
+      // events, teacher profiles, documents and their files, staff accounts). A user ↔ employee link between run rows is
+      // cleared first; the run's users go under the Super Admin guard lock, as before.
+      ledger.record("employee", ...employeeIds);
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      m.setStorageDriverForTests(undefined);
+      await prisma.$disconnect();
+    }
   }, 120_000);
 
   it("upload: encrypted at rest, owner-bound to its EmployeeDocument row, audited without contents", async () => {

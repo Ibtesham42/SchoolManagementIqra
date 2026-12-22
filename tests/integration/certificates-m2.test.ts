@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 7C-M2 / M3 against real Postgres (Test branch only, S-05 guard). PHASE_7_PLAN 7C acceptance:
@@ -15,6 +18,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/storage/driver")),
   ...(await import("@/lib/verification-code")),
@@ -27,6 +31,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("Certificates 7C-M2 / M3 (integration)", () => {
   const run = `ct${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase().replace(/[^A-Z0-9]/g, "Q");
   const Y = 2100 + Math.floor(Math.random() * 700);
   const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
@@ -40,7 +51,7 @@ describe.skipIf(!enabled)("Certificates 7C-M2 / M3 (integration)", () => {
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
   const cert = (id: string) => m.prisma.certificate.findUniqueOrThrow({ where: { id }, select: { id: true, status: true, serialNo: true, version: true, documentId: true, copyKind: true } });
@@ -54,6 +65,7 @@ describe.skipIf(!enabled)("Certificates 7C-M2 / M3 (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "certificates-m2");
     m.setStorageDriverForTests(new m.MemoryDriver());
     const s = await m.prisma.schoolSetting.findUniqueOrThrow({ where: { id: "default" }, select: { idFormats: true, features: true, currentAcademicSessionId: true } });
     before = { idFormats: s.idFormats, features: s.features, currentAcademicSessionId: s.currentAcademicSessionId };
@@ -64,11 +76,11 @@ describe.skipIf(!enabled)("Certificates 7C-M2 / M3 (integration)", () => {
     accountant = await login((await user("acc", "ACCOUNTANT")).id);
     superAdmin = await login((await user("sa", "SUPER_ADMIN")).id);
     const perm = await m.prisma.permission.findUniqueOrThrow({ where: { key: "certificate.issue" }, select: { id: true } });
-    roleId = (await m.prisma.role.create({ data: { key: `${run.toUpperCase()}_ISSUER`, name: `Issuer only ${run}`, permissions: { create: { permissionId: perm.id, scope: "ALL" } } } })).id;
-    bareIssuer = await login((await m.prisma.user.create({ data: { username: `${run}-bare`, displayName: "Synthetic bare issuer", passwordHash: "x", roles: { create: { roleId } } } })).id);
+    roleId = (own("role", await m.prisma.role.create({ data: { key: `${run.toUpperCase()}_ISSUER`, name: `Issuer only ${run}`, permissions: { create: { permissionId: perm.id, scope: "ALL" } } } }))).id;
+    bareIssuer = await login((own("user", await m.prisma.user.create({ data: { username: `${run}-bare`, displayName: "Synthetic bare issuer", passwordHash: "x", roles: { create: { roleId } } } }))).id);
 
-    sessionId = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } })).id;
-    classId = (await m.prisma.schoolClass.create({ data: { code: `${tag}C9`, name: `${run} nine`, nameKey: `${run} nine`, numericLevel: 9 } })).id;
+    sessionId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } }))).id;
+    classId = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C9`, name: `${run} nine`, nameKey: `${run} nine`, numericLevel: 9 } }))).id;
     const sectionId = (await m.prisma.section.create({ data: { academicSessionId: sessionId, classId, name: "A", nameKey: "a", code: `${tag}C9-A`, capacity: 60 } })).id;
     for (let n = 0; n < 26; n++) {
       const st = await m.prisma.student.create({
@@ -78,7 +90,7 @@ describe.skipIf(!enabled)("Certificates 7C-M2 / M3 (integration)", () => {
       await m.prisma.studentEnrollment.create({ data: { studentId: st.id, academicSessionId: sessionId, sectionId, enrolledOn: d(`${Y}-04-01`) } });
     }
     await m.prisma.schoolSetting.update({ where: { id: "default" }, data: { currentAcademicSessionId: sessionId } });
-    const tui = (await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" }))!.id;
+    const tui = (own("fee_category", await m.createFeeCategory(accountant, { code: `${tag}TUI`, name: `${run} Tuition`, kind: "REGULAR", appliesTo: "ALL" })))!.id;
     q1 = (await m.createFeeInstallment(accountant, { academicSessionId: sessionId, name: "Q1", dueOn: `${Y}-04-10`, sortOrder: 0 }))!.id;
     await m.createFeeStructure(accountant, { academicSessionId: sessionId, classId, name: "Nine", items: [{ categoryId: tui, installmentId: q1, amount: "1500.00" }] });
   }, 300_000);
@@ -86,38 +98,18 @@ describe.skipIf(!enabled)("Certificates 7C-M2 / M3 (integration)", () => {
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    // Restore only what beforeAll actually read: a setup that failed earlier must not write defaults over real settings (KI-118 follow-up).
-    if (before) await prisma.schoolSetting.update({ where: { id: "default" }, data: { idFormats: (before.idFormats ?? {}) as object, features: (before.features ?? {}) as object, currentAcademicSessionId: before.currentAcademicSessionId } });
-    const certs = await prisma.certificate.findMany({ where: { studentId: { in: students } }, select: { id: true, documentId: true, duplicateOfId: true } });
-    // A DUPLICATE must point at its original (CHECK certificate_duplicate), so delete leaves first: rows nothing points at.
-    let left = certs;
-    while (left.length) {
-      const pointedAt = new Set(left.map((c) => c.duplicateOfId).filter(Boolean));
-      const leaves = left.filter((c) => !pointedAt.has(c.id)).map((c) => c.id);
-      if (!leaves.length) break;
-      await prisma.certificate.deleteMany({ where: { id: { in: leaves } } });
-      left = left.filter((c) => !leaves.includes(c.id));
+    try {
+      // Restore only what beforeAll actually read: a setup that failed earlier must not write defaults over real settings (KI-118 follow-up).
+      if (before) await prisma.schoolSetting.update({ where: { id: "default" }, data: { idFormats: (before.idFormats ?? {}) as object, features: (before.features ?? {}) as object, currentAcademicSessionId: before.currentAcademicSessionId } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (certificates — duplicates before their originals —,
+      // their documents and PDFs, fee rows of this run's session, the custom role's grants). The shared counters
+      // (cert_*:all) stay: a counter is never lowered.
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
     }
-    const docIds = certs.map((c) => c.documentId).filter((x): x is string => !!x);
-    const files = await prisma.generatedDocument.findMany({ where: { id: { in: docIds } }, select: { fileId: true } });
-    await prisma.generatedDocument.deleteMany({ where: { id: { in: docIds } } });
-    await prisma.storedFile.deleteMany({ where: { id: { in: files.map((f) => f.fileId).filter((x): x is string => !!x) } } });
-    await prisma.feeInvoiceItem.deleteMany({ where: { invoice: { academicSessionId: sessionId } } });
-    await prisma.feeInvoice.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.studentFeeCharge.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.feeStructure.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.feeInstallment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.feeCategory.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.student.deleteMany({ where: { id: { in: students } } });
-    await prisma.section.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.schoolClass.deleteMany({ where: { id: classId } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    // The shared counters (cert_*:all) stay: a counter is never lowered.
-    await prisma.userRole.deleteMany({ where: { roleId } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.role.deleteMany({ where: { id: roleId } });
-    await prisma.$disconnect();
   }, 300_000);
 
   it("RBAC: Teacher can't read the register; Admission Officer prepares but can't issue; no format → refused, no number used", async () => {

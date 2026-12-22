@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 7F-M3 — transport allocation import against real Postgres (Test branch only; existing 7A tables). Preview writes
@@ -22,6 +25,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("transport allocation import (integration)", () => {
   const run = `ti${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase().replace(/[^A-Z0-9]/g, "Q");
   const Y = 2100 + Math.floor(Math.random() * 700);
   const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
@@ -33,7 +43,7 @@ describe.skipIf(!enabled)("transport allocation import (integration)", () => {
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
   const file = (rows: string[][]) => ({ bytes: new TextEncoder().encode(m.toCsv([...m.TRANSPORT_IMPORT_HEADER], rows)), fileName: "transport.csv" });
@@ -41,10 +51,11 @@ describe.skipIf(!enabled)("transport allocation import (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "transport-import");
     manager = await login((await user("tm", "TRANSPORT_MANAGER")).id);
     accountant = await login((await user("acc", "ACCOUNTANT")).id);
-    sessionId = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } })).id;
-    classId = (await m.prisma.schoolClass.create({ data: { code: `${tag}C6`, name: `${run} six`, nameKey: `${run} six`, numericLevel: 6 } })).id;
+    sessionId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } }))).id;
+    classId = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C6`, name: `${run} six`, nameKey: `${run} six`, numericLevel: 6 } }))).id;
     const sectionId = (await m.prisma.section.create({ data: { academicSessionId: sessionId, classId, name: "A", nameKey: "a", code: `${tag}C6-A`, capacity: 40 } })).id;
     for (let n = 0; n < 3; n++) {
       const s = await m.prisma.student.create({
@@ -54,8 +65,8 @@ describe.skipIf(!enabled)("transport allocation import (integration)", () => {
       codes.push(`${tag}-TI-${n}`);
       await m.prisma.studentEnrollment.create({ data: { studentId: s.id, academicSessionId: sessionId, sectionId, enrolledOn: d(`${Y}-04-01`) } });
     }
-    vehicleId = (await m.createVehicle(manager, { registrationNo: `ZX${tag}2I`, label: `Van ${run}`, kind: "VAN", seatingCapacity: 2, ownership: "OWNED", contractorName: null })).id;
-    const slab = (await m.createFareSlab(manager, { academicSessionId: sessionId, name: `Zone ${run}`, amount: "1500.00", oneWayAmount: null })).id;
+    vehicleId = (own("transport_vehicle", await m.createVehicle(manager, { registrationNo: `ZX${tag}2I`, label: `Van ${run}`, kind: "VAN", seatingCapacity: 2, ownership: "OWNED", contractorName: null }))).id;
+    const slab = (own("transport_fare_slab", await m.createFareSlab(manager, { academicSessionId: sessionId, name: `Zone ${run}`, amount: "1500.00", oneWayAmount: null }))).id;
     const routeId = (await m.createRoute(manager, { academicSessionId: sessionId, code: `${tag}R1`, name: "Route 1", vehicleId, driverCrewId: null, attendantCrewId: null, seatCap: null })).id;
     await m.createStop(manager, { routeId, name: "Main gate", pickupTime: "07:10", dropTime: "14:20", fareSlabId: slab });
   }, 300_000);
@@ -63,19 +74,14 @@ describe.skipIf(!enabled)("transport allocation import (integration)", () => {
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    await prisma.studentFeeCharge.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.studentTransport.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.transportStop.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.transportRoute.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.transportFareSlab.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.transportVehicle.deleteMany({ where: { id: vehicleId } });
-    await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.student.deleteMany({ where: { id: { in: students } } });
-    await prisma.section.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.schoolClass.deleteMany({ where: { id: classId } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger)).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 300_000);
 
   it("the seat limit counts the file's rows: 3 students on a 2-seat route → row 4 refused, nothing written", async () => {

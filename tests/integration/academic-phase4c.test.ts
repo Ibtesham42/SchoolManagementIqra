@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup } from "./run-cleanup";
+import { ledgerClosureSteps, plannedStorageKeys } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 import { FIXTURE_DOB, freeFixtureYear } from "./fixture-year";
-import { linkTeachingEmployee, removeStaffFixtures } from "./staff-fixture";
+import { linkTeachingEmployee } from "./staff-fixture";
 
 /**
  * Phase 4C against real Postgres (Neon Test branch only, behind the S-05 target guard; skipped without
@@ -9,7 +12,7 @@ import { linkTeachingEmployee, removeStaffFixtures } from "./staff-fixture";
  * teacher, confirmation by School Admin creating next-session enrollments, detention, leaving with a status change,
  * capacity and timing refusals. Needs migrations 20261122000000 and 20261123000000 applied to the Test branch.
  * Homework needs a session that covers today; promotion uses a PAST session (confirmation is allowed from its last day).
- * Synthetic data; removed in afterAll except audit rows (append-only, S-07).
+ * Synthetic data; removed in afterAll by exact id (only rows this run created) except audit rows (append-only, S-07).
  */
 const enabled = integrationEnabled();
 
@@ -29,6 +32,13 @@ const FIXTURE_P = enabled ? await freeFixtureYear(m.prisma, 2) : 2000;
 
 describe.skipIf(!enabled)("Phase 4C homework, calendar and promotion (integration)", () => {
   const run = `pc${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const P = FIXTURE_P; // past promotion session year (fixture-year.ts)
   const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
@@ -43,36 +53,37 @@ describe.skipIf(!enabled)("Phase 4C homework, calendar and promotion (integratio
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
 
   beforeAll(async () => {
     m.setStorageDriverForTests(new m.MemoryDriver()); // homework attachments: in memory, like the other upload suites
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "academic-phase4c");
     admin = await login((await user("admin", "SCHOOL_ADMIN")).id);
     const t = await user("t1", "TEACHER");
-    const t1 = await linkTeachingEmployee(m.prisma, tag, t.id);
+    const t1 = await linkTeachingEmployee(m.prisma, tag, t.id, { ledger: ledger! });
     teacher = await login(t.id);
     const o = await user("t2", "TEACHER");
-    await linkTeachingEmployee(m.prisma, tag, o.id);
+    await linkTeachingEmployee(m.prisma, tag, o.id, { ledger: ledger! });
     otherTeacher = await login(o.id);
     const ct = await user("ct", "CLASS_TEACHER");
-    await linkTeachingEmployee(m.prisma, tag, ct.id);
+    await linkTeachingEmployee(m.prisma, tag, ct.id, { ledger: ledger! });
     classTeacher = await login(ct.id);
 
     const today = m.todayInTimeZone();
     const start = new Date(d(today).getTime() - 60 * 86_400_000);
     const end = new Date(d(today).getTime() + 200 * 86_400_000);
-    nowSession = (await m.prisma.academicSession.create({ data: { name: `${run}-now`, startDate: start, endDate: end, status: "ACTIVE" } })).id;
-    pastSession = (await m.prisma.academicSession.create({ data: { name: `${run}-${P}`, startDate: d(`${P}-04-01`), endDate: d(`${P + 1}-03-31`), status: "ACTIVE" } })).id;
-    nextSession = (await m.prisma.academicSession.create({ data: { name: `${run}-${P + 1}`, startDate: d(`${P + 1}-04-01`), endDate: d(`${P + 2}-03-31`), status: "PLANNED" } })).id;
-    cls8 = (await m.prisma.schoolClass.create({ data: { code: `${tag}C8`, name: `${run} eight`, nameKey: `${run} eight`, numericLevel: 8 } })).id;
-    cls9 = (await m.prisma.schoolClass.create({ data: { code: `${tag}C9`, name: `${run} nine`, nameKey: `${run} nine`, numericLevel: 9 } })).id;
+    nowSession = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-now`, startDate: start, endDate: end, status: "ACTIVE" } }))).id;
+    pastSession = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${P}`, startDate: d(`${P}-04-01`), endDate: d(`${P + 1}-03-31`), status: "ACTIVE" } }))).id;
+    nextSession = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${P + 1}`, startDate: d(`${P + 1}-04-01`), endDate: d(`${P + 2}-03-31`), status: "PLANNED" } }))).id;
+    cls8 = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C8`, name: `${run} eight`, nameKey: `${run} eight`, numericLevel: 8 } }))).id;
+    cls9 = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C9`, name: `${run} nine`, nameKey: `${run} nine`, numericLevel: 9 } }))).id;
     const section = async (sess: string, classId: string, name: string, capacity = 40, classTeacherId: string | null = null) =>
       (await m.prisma.section.create({ data: { academicSessionId: sess, classId, name, nameKey: name.toLowerCase(), code: `${tag}${classId === cls8 ? "C8" : "C9"}-${name}`, capacity, classTeacherId } })).id;
     hwSection = await section(nowSession, cls8, "A");
-    const subj = async (code: string) => (await m.prisma.subject.create({ data: { code: `${tag}${code}`, name: `${run} ${code}`, nameKey: `${run} ${code}`.toLowerCase() } })).id;
+    const subj = async (code: string) => (own("subject", await m.prisma.subject.create({ data: { code: `${tag}${code}`, name: `${run} ${code}`, nameKey: `${run} ${code}`.toLowerCase() } }))).id;
     const mat = await subj("MAT");
     const art = await subj("ART");
     csMath = (await m.prisma.classSubject.create({ data: { academicSessionId: nowSession, classId: cls8, subjectId: mat } })).id;
@@ -97,27 +108,19 @@ describe.skipIf(!enabled)("Phase 4C homework, calendar and promotion (integratio
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    const sessions = [nowSession, pastSession, nextSession].filter(Boolean);
-    await prisma.promotionDecision.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    const hw = await prisma.homework.findMany({ where: { academicSessionId: { in: sessions } }, select: { id: true } });
-    const files = await prisma.storedFile.findMany({ where: { ownerType: "Homework", ownerId: { in: hw.map((x) => x.id) } }, select: { id: true, storageKey: true } });
-    const { getStorageDriver } = await import("@/lib/storage/driver");
-    for (const f of files) await getStorageDriver().delete(f.storageKey).catch(() => undefined);
-    await prisma.storedFile.deleteMany({ where: { id: { in: files.map((f) => f.id) } } });
-    await prisma.homework.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.academicEvent.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.teacherAllocation.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.studentStatusChange.deleteMany({ where: { studentId: { in: students } } });
-    await prisma.student.deleteMany({ where: { studentCode: { startsWith: tag } } });
-    await prisma.classSubject.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.section.deleteMany({ where: { academicSessionId: { in: sessions } } });
-    await prisma.subject.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.schoolClass.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.academicSession.deleteMany({ where: { id: { in: sessions } } });
-    await removeStaffFixtures(prisma, tag);
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run), incl. the
+      // homework attachments' stored files. Their blobs go only after the rows are gone.
+      const plan = await ledgerClosureSteps(db, ledger);
+      const keys = await plannedStorageKeys(db, plan);
+      await protectedCleanup(db, ledger, plan.steps);
+      const { getStorageDriver } = await import("@/lib/storage/driver");
+      for (const k of keys) await getStorageDriver().delete(k).catch(() => undefined);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 180_000);
 
   it("homework: only the allocated teacher posts for their subject; due dates checked; soft removal", async () => {

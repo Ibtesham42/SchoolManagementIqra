@@ -162,7 +162,7 @@ describe("migration 20261210000100 — library (static review)", () => {
     };
     for (const d of ["src", "scripts"]) walk(fileURLToPath(new URL(`../../${d}`, import.meta.url)));
     expect(hits).toEqual([]);
-  });
+  }, 30_000); // walks every file under src/ and scripts/: slow on a loaded Windows disk
 
   it("regression (revision 5): the maintenance switch permits only a row DELETE of a LIBRARY charge, never TRUNCATE", () => {
     const fn = (name: string) => {

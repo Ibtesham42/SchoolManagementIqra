@@ -1,5 +1,8 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 import { FIXTURE_DOB, freeFixtureYear } from "./fixture-year";
 
 /**
@@ -11,6 +14,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/lib/auth/activation-code")),
@@ -28,6 +32,15 @@ const FIXTURE_YEAR = enabled ? await freeFixtureYear(m.prisma, 1) : 2000;
 
 describe.skipIf(!enabled)("parent portal accounts (integration)", () => {
   const run = `pa${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Users this run created whose username must be a phone number (exact values, for the cleanup's ownership proof). */
+  const phoneUsernames: string[] = [];
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   // A surname unique to this run (letters only): a re-run after an aborted one must not hit the admission
   // duplicate check (same name + date of birth) on the children the aborted run left behind.
@@ -44,7 +57,7 @@ describe.skipIf(!enabled)("parent portal accounts (integration)", () => {
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    const u = await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const u = own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
     return (await m.validateSessionToken((await m.createSession(u.id, { long: false })).token))!;
   }
   const appVersion = async (id: string) => (await m.prisma.admissionApplication.findUniqueOrThrow({ where: { id }, select: { version: true } })).version;
@@ -65,12 +78,27 @@ describe.skipIf(!enabled)("parent portal accounts (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "portal-accounts");
     [root, schoolAdmin, principal, officer, teacher] = await Promise.all([user("root", "SUPER_ADMIN"), user("sa", "SCHOOL_ADMIN"), user("pr", "PRINCIPAL"), user("ao", "ADMISSION_OFFICER"), user("t", "TEACHER")]);
-    sessionId = (await m.createAcademicSession(root, { name: `${year}-${String((year + 1) % 100).padStart(2, "0")}`, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` })).id;
+    sessionId = (own("academic_session", await m.createAcademicSession(root, { name: `${year}-${String((year + 1) % 100).padStart(2, "0")}`, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` }))).id;
     await m.changeAcademicSessionStatus(root, sessionId, "ACTIVE");
-    classId = (await m.createClass(root, { code: `${tag}-F`, name: `${run} Class F`, numericLevel: 5, displayOrder: 0, defaultSectionCapacity: null }))!.id;
+    classId = (own("school_class", await m.createClass(root, { code: `${tag}-F`, name: `${run} Class F`, numericLevel: 5, displayOrder: 0, defaultSectionCapacity: null })))!.id;
     [sectionA, sectionB] = (await m.createSectionsBulk(root, { academicSessionId: sessionId, classId, names: ["A", "B"], capacity: 40 })).map((s) => s.id);
   }, 120_000);
+
+  afterAll(async () => {
+    const { prisma } = m;
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only (this suite used to leave its rows on Test): the ledger's rows and the rows that hang off them —
+      // applications, students, guardians created in this run, family accounts, sessions, … Counters stay.
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard), extraUsernames: phoneUsernames })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
+  }, 300_000);
 
   it("a slip creates a PARENT account with no usable password; code + DOB + consent activate it", async () => {
     const kid = await admit("Asha", sectionA, "1990-04-01");
@@ -148,7 +176,8 @@ describe.skipIf(!enabled)("parent portal accounts (integration)", () => {
 
   it("a taken username is refused without saying whose; the office then chooses one", async () => {
     const kid = await admit("Gita", sectionA);
-    await m.prisma.user.create({ data: { username: kid.phone, displayName: "Synthetic Holder", passwordHash: "x" } });
+    own("user", await m.prisma.user.create({ data: { username: kid.phone, displayName: "Synthetic Holder", passwordHash: "x" } }));
+    phoneUsernames.push(kid.phone); // this run's synthetic phone: proven by exact username in the cleanup
     const err = await m.issueGuardianSlip(schoolAdmin, { studentId: kid.studentId, guardianId: kid.guardianId, mode: "create", username: null }).catch((e: Error) => e);
     expect(err).toBeInstanceOf(m.ValidationError);
     expect((err as Error).message).not.toMatch(/Synthetic Holder/);

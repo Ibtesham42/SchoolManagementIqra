@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { absentCounterKeys, counterStep, protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 7F-M1 — go-live student import (O31, O32, ADR-056, ADR-059) against the Test branch. Needs NO new migration
@@ -15,6 +18,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/lib/csv")),
@@ -31,6 +35,15 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("student import (integration)", () => {
   const run = `si${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Sequence-counter keys that did not exist before this run (read in beforeAll). */
+  let createdCounters: string[] = [];
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const year = 2200 + Math.floor(Math.random() * 600);
   const sessionName = `${year}-${String((year + 1) % 100).padStart(2, "0")}`;
@@ -44,7 +57,7 @@ describe.skipIf(!enabled)("student import (integration)", () => {
   }
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const section = async (name: string, capacity: number) => (await m.createSectionsBulk(admin, { academicSessionId: sessionId, classId, names: [name], capacity }))[0].id;
   const ADMITTED = "2019-06-01";
@@ -77,36 +90,29 @@ describe.skipIf(!enabled)("student import (integration)", () => {
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "student-import");
+    // Counters this run may create; only keys absent now may be removed afterwards (a counter is never lowered).
+    createdCounters = await absentCounterKeys(prismaRunner(m.prisma), [`student_id:${year}`, `admission_no:${year}`, `admission_no:${year - 3}`, `application_no:${sessionName}`]);
     const [root, pr, ao, sa, op] = await Promise.all([user("root", "SUPER_ADMIN"), user("pr", "PRINCIPAL"), user("ao", "ADMISSION_OFFICER"), user("sa", "SCHOOL_ADMIN"), user("op", "SUPER_ADMIN")]);
     [admin, principal, officer, schoolAdmin, opener] = await Promise.all([ctxFor(root.id), ctxFor(pr.id), ctxFor(ao.id), ctxFor(sa.id), ctxFor(op.id)]);
     await m.openImportWindow(opener, { reason: `Synthetic go-live load ${run}` });
-    sessionId = (await m.createAcademicSession(admin, { name: sessionName, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` })).id;
+    sessionId = (own("academic_session", await m.createAcademicSession(admin, { name: sessionName, startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` }))).id;
     await m.changeAcademicSessionStatus(admin, sessionId, "ACTIVE");
     classCode = `${tag}-I`;
-    classId = (await m.createClass(admin, { code: classCode, name: `${run} Class I`, numericLevel: 4, displayOrder: 0, defaultSectionCapacity: null }))!.id;
+    classId = (own("school_class", await m.createClass(admin, { code: classCode, name: `${run} Class I`, numericLevel: 4, displayOrder: 0, defaultSectionCapacity: null })))!.id;
   }, 120_000);
 
   afterAll(async () => {
     const { prisma } = m;
-    if (sessionId) {
-      const students = await prisma.student.findMany({ where: { admittedSessionId: sessionId }, select: { id: true } });
-      const studentIds = students.map((x) => x.id);
-      const links = await prisma.studentGuardian.findMany({ where: { studentId: { in: studentIds } }, select: { guardianId: true } });
-      const guardianIds = [...new Set(links.map((l) => l.guardianId))];
-      await prisma.admissionApplication.deleteMany({ where: { academicSessionId: sessionId } });
-      await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: sessionId } });
-      await prisma.studentGuardian.deleteMany({ where: { studentId: { in: studentIds } } });
-      await prisma.student.deleteMany({ where: { admittedSessionId: sessionId } });
-      await prisma.guardian.deleteMany({ where: { id: { in: guardianIds }, students: { none: {} }, applicantLinks: { none: {} } } });
-      await prisma.sequenceCounter.deleteMany({ where: { key: { in: [`student_id:${year}`, `admission_no:${year}`, `admission_no:${year - 3}`, `application_no:${sessionName}`] } } });
-      await prisma.section.deleteMany({ where: { academicSessionId: sessionId } });
-      await prisma.schoolClass.deleteMany({ where: { id: classId } });
-      await prisma.academicSession.deleteMany({ where: { id: sessionId } });
+    if (!prisma) return;
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run).
+      await protectedCleanup(db, ledger, [...(await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps, await counterStep(db, createdCounters)]);
+    } finally {
+      await prisma.$disconnect();
     }
-    const runUsers = (await prisma.user.findMany({ where: { username: { startsWith: run } }, select: { id: true } })).map((u) => u.id);
-    await prisma.studentImportWindow.deleteMany({ where: { OR: [{ openedById: { in: runUsers } }, { closedById: { in: runUsers } }] } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
   }, 300_000);
 
   const reopen = () => m.openImportWindow(opener, { reason: `Synthetic go-live load ${run}` });

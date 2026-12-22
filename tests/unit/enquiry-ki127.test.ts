@@ -82,5 +82,5 @@ describe("KI-127: server action and form", () => {
     expect(html).toContain('name="formStamp" value="1700000000000.kept"');
     ui.state = {};
     expect(renderToStaticMarkup(createElement(EnquiryForm, { stamp: "1700000009999.fresh" }))).toContain('name="formStamp" value="1700000009999.fresh"');
-  });
+  }, 30_000); // first import of the page module (React + the form tree) can exceed 5 s when every core runs a test file
 });

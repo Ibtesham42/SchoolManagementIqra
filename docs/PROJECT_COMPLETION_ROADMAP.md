@@ -1,6 +1,6 @@
 # Project completion roadmap
 
-Created 2026-12-17 from a check of the repository, not from earlier reports alone. Each status names its evidence. This file lists **what remains** before the school can use the system in production. Phase scope and design stay in DEVELOPMENT_ROADMAP.md and the PHASE_*_PLAN files.
+Created 2026-12-17 from a check of the repository, not from earlier reports alone. **Source of truth for completion (owner, 2026-12-22):** §0 is the live status and milestone log; §1 is the 2026-12-17 baseline. Each status names its evidence. This file lists **what remains** before the school can use the system in production. Phase scope and design stay in DEVELOPMENT_ROADMAP.md and the PHASE_*_PLAN files.
 
 **Rules that apply to every item:**
 - No Production access during development.
@@ -9,6 +9,55 @@ Created 2026-12-17 from a check of the repository, not from earlier reports alon
 - Commit, push, merge, PR and deploy need separate owner approval.
 - KI-125 rows and audit_log are preserved.
 - Nothing is marked done unless its tests actually ran and passed.
+
+---
+
+## 0. Live status and milestone log
+
+### 0.1 Current state (checked 2026-12-22)
+- **Branches:** `main` = `feda713`; `feat/phase7b-library` = `8581345` (9 commits ahead of `main`, `main` is its ancestor); `feat/phase8-public-cms` = `b4c3b67` (1 commit on top of `8581345`). All three are on origin and identical to local. **No PR exists yet** (no `refs/pull/*` on origin). `gh` is not installed on this machine, so PRs are opened by the owner from the prepared compare link.
+- **Phase 8 is committed** (`b4c3b67`, owner-approved 2026-12-20): 8A, 8B, 8C including 8C-M3 enquiries with e2e `enquiries` 3 / 3 on Test, and a Phase 8 security review (conditional GO, 0 Critical / 0 High). So §2 A1, B1 and C1 are done; their rows below are historical.
+- **Uncommitted on `feat/phase8-public-cms`:** the exact-id integration cleanup (M-cleanup below): 69 modified and 5 new files. A backup copy is in `playwright/.cache/cleanup-backup-2026-12-22/` (git-ignored).
+- **KI-118** (full integration regression) is still open.
+
+### 0.2 Critical path to completion
+1. **M-cleanup:** owner review of the exact-id cleanup, then commit + push to `feat/phase8-public-cms` (approval).
+2. **M-PR1:** PR `feat/phase7b-library` → `main`; CI green; owner signs PHASE_7_CLOSURE_REVIEW; merge (approvals).
+3. **M-regression (A3, A4; closes KI-118):** every integration file, then every e2e spec, one at a time on Test with exact-id cleanup and before / after snapshots (Test-run approval).
+4. **M-PR2:** PR `feat/phase8-public-cms` → `main` after PR 1 is merged; CI green; merge (approvals).
+5. **M-8D:** Phase 8D quality gate (scope approval), then B3.
+6. **M-9:** Phase 9 assistant: plan → migration review → build → security review (scope + migration approvals). Offline design work can run in parallel with steps 3–5.
+7. **M-infra / M-golive:** A5–A8, C2–C4, D2–D6, E1–E7 (host choice, Production approvals, school input).
+
+### 0.3 Milestone log
+
+**M-cleanup: exact-id integration cleanup (owner rule 2026-12-16; plan approved 2026-12-20)**
+- *Status:* implementation complete, uncommitted, **not yet run against any database**.
+- *What changed:* every integration suite records the rows it creates in a run ledger (`tests/integration/run-ledger.ts`) and removes only those rows and the rows that reference them (`run-closure.ts`: foreign keys from pg_catalog, creation time after the run started, ownership re-proved per step, children first, fail closed). Settings restores kept; Super Admin lock kept where it was used (rule 17); sequence counters removed only if absent before the run, by exact key. Seven suites that never cleaned up now do (guardian-links, notices, portal-6b, portal-6b-m2, portal-6b-m3, portal-accounts, portal-idor). The prefix-based staff-fixture remover is deleted. The static guard (`tests/unit/integration-cleanup-guard.test.ts`) checks every suite and helper; its not-yet-converted list is empty.
+- *Tests executed (offline only, 2026-12-22):* lint ✔; typecheck ✔; check:deps ✔ (773 files, no cycles / layer violations); unit 166 files / 4,016 ✔, **5 consecutive clean runs** after the timeout fix below; guard + closure + cleanup unit tests 101 / 101 ✔ (closure tests on PGlite with all migrations).
+- *Security / data-integrity findings (self-review 2026-12-22):*
+  - Fixed: `fees-receipts` back-dated a receipt's `created_at`; it now restores it in a `finally` (a back-dated row would have stopped the cleanup).
+  - Fixed: rows that only a nullable reference or nothing at all linked to the run (external transport crew, a grade scale, service-created and bulk-inserted users) were not recorded; now they are.
+  - Fixed: `phase1` started its ledger inside a test and named users `user-<run>`; it now starts in beforeAll and uses `<run>-user`.
+  - Checked, sound: tables without `created_at` are reached only through NOT NULL foreign keys to run rows (such a row cannot predate its parent); a row the run did not create that references a run row makes the delete fail, stopping the cleanup with the ledger kept as incomplete.
+- Fixed (intermittent unit failures, 2 of 5 full runs before the fix): `enquiry-ki127` (first import of the React form page) and `migration-phase7b` (walks every file under src/ and scripts/) hit the default 5 s timeout while all cores ran test files. Both now set an explicit 30 s timeout, as other heavy unit tests already do; no assertion changed.
+- *Owner decisions open:* (1) the one guard allowance for the rolled-back `TRUNCATE library_fine` refusal probe; (2) `payment-claims` using the app's `resetSubject()` (prefix of the run user's own id); (3) `library-m2` still restores the shared accession counter to its earlier value (lowers it); (4) review of the closure design itself.
+- *Commits:* none yet (needs approval).
+
+**M-regression: full integration + e2e regression on Test (A3, A4; closes KI-118) — procedure prepared, not started**
+- *Needs:* M-cleanup committed; owner approval naming the Test branch for each stage below.
+- *Stage 0, read-only (approval):* S-05 / `env:check` that the target is Test; free fixture years for 1- and 2-session spans (`fixture-year.ts`: leftover sessions from interrupted runs exhausted them in December, KI-118 cause 2); a baseline snapshot of row counts per table and of the KI-125 rows (2 `cmsp` pages, 24 `cmsp` users) — no writes.
+- *Stage 1, if Stage 0 finds no free years:* an exact-id deletion manifest of the leftover synthetic sessions and their rows (as for KI-120), for owner review before anything is deleted. KI-125 rows are never in it.
+- *Stage 2:* every integration file, one at a time (`vitest run tests/integration/<file>`), in a fixed order, each run logging its ledger and cleanup counts. A failure is re-run once alone; a second failure is triaged (environment vs code) before continuing. No timeout, pool or assertion changes without approval.
+- *Stage 3:* every e2e spec, one at a time, through `npm run test:e2e:test` (desktop, Pixel 7, iPhone 14).
+- *Stage 4:* the Stage 0 snapshot again: only the expected differences (audit rows, counters, rate-limit buckets); KI-125 identical; 0 incomplete ledgers. Result recorded here and in KNOWN_ISSUES (KI-118 closed only with this evidence).
+
+**M-9: Phase 9 AI school assistant**
+- *Status:* plan drafted in `docs/PHASE_9_PLAN.md` (2026-12-22), decisions P9-O1 – P9-O7 await the owner. Nothing implemented; no migration created.
+
+**M-PR1: Phase 7 → `main`**
+- *Status:* title and description prepared (they disclose KI-118 and that the full regression has not been re-run); not opened. CI not started.
+- *Blocker:* the owner opens the PR (no `gh` here); merge needs CI green + owner sign-off.
 
 ---
 

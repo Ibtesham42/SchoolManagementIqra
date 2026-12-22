@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
-import { linkTeachingEmployee, removeStaffFixtures } from "./staff-fixture";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
+import { linkTeachingEmployee } from "./staff-fixture";
 
 /**
  * Phase 7E-M2 / M3 against real Postgres (Test branch only, S-05 guard). PHASE_7_PLAN 7E acceptance:
@@ -15,6 +18,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/storage/driver")),
   ...(await import("@/modules/schooldocs/schooldocs.service")),
@@ -25,6 +29,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("School documents & internal events 7E (integration)", () => {
   const run = `sd${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const Y = 2100 + Math.floor(Math.random() * 700);
   const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -52,7 +63,7 @@ describe.skipIf(!enabled)("School documents & internal events 7E (integration)",
   };
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const login = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
   const ev = (over: Partial<Parameters<typeof m.createEvent>[1]> = {}) => ({
@@ -70,35 +81,37 @@ describe.skipIf(!enabled)("School documents & internal events 7E (integration)",
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "schooldocs-events");
     m.setStorageDriverForTests(new m.MemoryDriver());
     beforeSession = (await m.prisma.schoolSetting.findUniqueOrThrow({ where: { id: "default" }, select: { currentAcademicSessionId: true } })).currentAcademicSessionId;
     admin = await login((await user("adm", "SCHOOL_ADMIN")).id);
     principal = await login((await user("prin", "PRINCIPAL")).id);
     const t = await user("teach", "TEACHER");
     teacherUserId = t.id;
-    teacherEmp = await linkTeachingEmployee(m.prisma, run, t.id);
+    teacherEmp = await linkTeachingEmployee(m.prisma, run, t.id, { ledger: ledger! });
     teacher = await login(t.id);
     const leaver = await user("left", "TEACHER");
-    leftEmp = await linkTeachingEmployee(m.prisma, run, leaver.id, { status: "RESIGNED" });
-    sessionId = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y - 1}-04-01`), endDate: d(`${Y}-03-31`), status: "ACTIVE" } })).id;
+    leftEmp = await linkTeachingEmployee(m.prisma, run, leaver.id, { ledger: ledger!, status: "RESIGNED" });
+    sessionId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y - 1}-04-01`), endDate: d(`${Y}-03-31`), status: "ACTIVE" } }))).id;
     await m.prisma.schoolSetting.update({ where: { id: "default" }, data: { currentAcademicSessionId: sessionId } });
   }, 300_000);
 
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    // Restore only what beforeAll actually read: a setup that failed earlier must not write defaults over real settings (KI-118 follow-up).
-    if (beforeSession !== undefined) await prisma.schoolSetting.update({ where: { id: "default" }, data: { currentAcademicSessionId: beforeSession } });
-    await prisma.notification.deleteMany({ where: { dedupeKey: { startsWith: "duty:" }, userId: teacherUserId } });
-    await prisma.schoolEvent.deleteMany({ where: { academicSessionId: sessionId } }); // duties cascade
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    const all = await prisma.schoolDocument.findMany({ where: { title: { startsWith: run } }, select: { id: true, fileId: true } });
-    await prisma.schoolDocument.updateMany({ where: { id: { in: all.map((x) => x.id) } }, data: { supersedesId: null } });
-    await prisma.schoolDocument.deleteMany({ where: { id: { in: all.map((x) => x.id) } } });
-    await prisma.storedFile.deleteMany({ where: { id: { in: all.map((x) => x.fileId) } } });
-    await removeStaffFixtures(prisma, run);
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    try {
+      // Restore only what beforeAll actually read: a setup that failed earlier must not write defaults over real settings (KI-118 follow-up).
+      if (beforeSession !== undefined) await prisma.schoolSetting.update({ where: { id: "default" }, data: { currentAcademicSessionId: beforeSession } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (documents — a supersedes chain is removed leaf
+      // first —, their files, events, staff fixtures). Blobs live in the in-memory driver only.
+      const plan = await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) });
+      await protectedCleanup(db, ledger, plan.steps);
+    } finally {
+      m.setStorageDriverForTests(undefined);
+      await prisma.$disconnect();
+    }
   }, 300_000);
 
   it("confidential rows: NotFound for schooldoc.read without manage — list, detail and file", async () => {

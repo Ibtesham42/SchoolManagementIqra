@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
+import { protectedCleanup, superAdminLocked } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
 
 /**
  * Phase 4A-M4 daily student attendance against real Postgres (Neon Test branch only, behind the S-05 target guard;
@@ -11,6 +14,7 @@ const enabled = integrationEnabled();
 
 const load = async () => ({
   ...(await import("@/lib/db")),
+  ...(await import("@/modules/identity/super-admin-guard")),
   ...(await import("@/lib/auth/session")),
   ...(await import("@/lib/errors")),
   ...(await import("@/modules/students/student-attendance.service")),
@@ -20,6 +24,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("student attendance (integration)", () => {
   const run = `sa${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const Y = 1995 + Math.floor(Math.random() * 20);
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -47,17 +58,18 @@ describe.skipIf(!enabled)("student attendance (integration)", () => {
 
   async function ctxFor(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    const u = await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    const u = own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
     return (await m.validateSessionToken((await m.createSession(u.id, { long: false })).token))!;
   }
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "student-attendance");
     [classTeacher, otherTeacher, admin, principal, hr] = [
       await ctxFor("ct", "CLASS_TEACHER"), await ctxFor("ot", "TEACHER"), await ctxFor("sa", "SCHOOL_ADMIN"), await ctxFor("pr", "PRINCIPAL"), await ctxFor("hr", "HR_MANAGER"),
     ];
-    sessionId = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } })).id;
-    const cls = (await m.prisma.schoolClass.create({ data: { code: `${tag}C3`, name: `${run} three`, nameKey: `${run} three`, numericLevel: 3 } })).id;
+    sessionId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: d(`${Y}-04-01`), endDate: d(`${Y + 1}-03-31`), status: "ACTIVE" } }))).id;
+    const cls = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C3`, name: `${run} three`, nameKey: `${run} three`, numericLevel: 3 } }))).id;
     sectionId = (await m.prisma.section.create({ data: { academicSessionId: sessionId, classId: cls, name: "A", nameKey: "a", code: `${tag}C3-A`, capacity: 40, classTeacherId: classTeacher.userId } })).id;
     otherSection = (await m.prisma.section.create({ data: { academicSessionId: sessionId, classId: cls, name: "B", nameKey: "b", code: `${tag}C3-B`, capacity: 40, classTeacherId: otherTeacher.userId } })).id;
     for (let i = 1; i <= 3; i += 1) {
@@ -78,16 +90,17 @@ describe.skipIf(!enabled)("student attendance (integration)", () => {
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    await prisma.studentAttendance.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.studentEnrollment.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.student.deleteMany({ where: { studentCode: { startsWith: tag } } });
-    await prisma.holiday.deleteMany({ where: { date: { gte: d(`${Y}-04-01`), lte: d(`${Y + 1}-03-31`) } } });
-    await prisma.section.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.schoolClass.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    await prisma.schoolSetting.updateMany({ data: { studentWeeklyOff: weeklyBefore === null ? { days: [], saturdays: [] } : (weeklyBefore as object) } });
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    try {
+      // Shared Test settings back as they were (student weekly off).
+      await prisma.schoolSetting.updateMany({ data: { studentWeeklyOff: weeklyBefore === null ? { days: [], saturdays: [] } : (weeklyBefore as object) } });
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only — never "every holiday in year Y": the ledger's rows and the rows that hang off them (attendance,
+      // enrollments, holidays the run's users created, notifications, guardians created in this run, sessions, …).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger, { locked: superAdminLocked(prisma, m.lockSuperAdminGuard) })).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 180_000);
 
   it("the class teacher marks a school day; audit has counts, no names", async () => {

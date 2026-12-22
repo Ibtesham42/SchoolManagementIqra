@@ -1,11 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { integrationEnabled } from "../test-scope";
-import { linkTeachingEmployee, removeStaffFixtures } from "./staff-fixture";
+import { protectedCleanup } from "./run-cleanup";
+import { ledgerClosureSteps } from "./run-closure";
+import { prismaRunner, RunLedger } from "./run-ledger";
+import { linkTeachingEmployee } from "./staff-fixture";
 
 /**
  * Phase 4A-M3 period plan and timetable against real Postgres (Neon Test branch only, behind the S-05 target guard;
  * skipped without TEST_DATABASE_URL). Real advisory / row locks, the double-booking indexes, the allocation guard,
- * stale-screen checks and audit rows. Synthetic data in far-future sessions; removed in afterAll except audit rows.
+ * stale-screen checks and audit rows. Synthetic data in far-future sessions; removed in afterAll by exact id (only rows this run created) except audit rows.
  */
 const enabled = integrationEnabled();
 
@@ -20,6 +23,13 @@ const m = enabled ? await load() : (null as unknown as Awaited<ReturnType<typeof
 
 describe.skipIf(!enabled)("academic timetable (integration)", () => {
   const run = `tt${Date.now().toString(36)}`;
+  /** Exact ids this run created (owner rule 2026-12-16): afterAll deletes only these and rows found through them. */
+  let ledger: RunLedger | undefined;
+  /** Records a row this run created and returns it. */
+  const own = <T extends { id: string } | null | undefined>(table: string, row: T): T => {
+    ledger!.record(table, row?.id);
+    return row;
+  };
   const tag = Math.random().toString(36).slice(2, 6).toUpperCase();
   const Y = 2100 + Math.floor(Math.random() * 700);
   type Ctx = NonNullable<Awaited<ReturnType<typeof m.validateSessionToken>>>;
@@ -29,23 +39,24 @@ describe.skipIf(!enabled)("academic timetable (integration)", () => {
 
   async function user(suffix: string, roleKey: string) {
     const role = await m.prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
-    return m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } });
+    return own("user", await m.prisma.user.create({ data: { username: `${run}-${suffix}`, displayName: `Synthetic ${suffix}`, passwordHash: "x", roles: { create: { roleId: role.id } } } }));
   }
   const ctxOf = async (id: string) => (await m.validateSessionToken((await m.createSession(id, { long: false })).token))!;
   const day = async (d: number) => (await m.getPeriodPlan(admin, sessionId)).days[d];
 
   beforeAll(async () => {
     await (await import("./catalog-setup")).ensureCatalog();
+    ledger = await RunLedger.begin(prismaRunner(m.prisma), run, "academic-timetable");
     admin = await ctxOf((await user("admin", "SCHOOL_ADMIN")).id);
     const tu = await user("t1", "TEACHER");
-    t1 = await linkTeachingEmployee(m.prisma, tag, tu.id);
+    t1 = await linkTeachingEmployee(m.prisma, tag, tu.id, { ledger: ledger! });
     teacher = await ctxOf(tu.id);
-    sessionId = (await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: new Date(`${Y}-04-01`), endDate: new Date(`${Y + 1}-03-31`), status: "ACTIVE" } })).id;
-    const cls = (await m.prisma.schoolClass.create({ data: { code: `${tag}C5`, name: `${run} five`, nameKey: `${run} five`, numericLevel: 5 } })).id;
+    sessionId = (own("academic_session", await m.prisma.academicSession.create({ data: { name: `${run}-${Y}`, startDate: new Date(`${Y}-04-01`), endDate: new Date(`${Y + 1}-03-31`), status: "ACTIVE" } }))).id;
+    const cls = (own("school_class", await m.prisma.schoolClass.create({ data: { code: `${tag}C5`, name: `${run} five`, nameKey: `${run} five`, numericLevel: 5 } }))).id;
     const sec = async (n: string) => (await m.prisma.section.create({ data: { academicSessionId: sessionId, classId: cls, name: n, nameKey: n.toLowerCase(), code: `${tag}C5-${n}`, capacity: 40 } })).id;
     secA = await sec("A");
     secB = await sec("B");
-    const subj = async (c: string) => (await m.prisma.subject.create({ data: { code: `${tag}${c}`, name: `${run} ${c}`, nameKey: `${run} ${c}`.toLowerCase() } })).id;
+    const subj = async (c: string) => (own("subject", await m.prisma.subject.create({ data: { code: `${tag}${c}`, name: `${run} ${c}`, nameKey: `${run} ${c}`.toLowerCase() } }))).id;
     csMathA = (await m.prisma.classSubject.create({ data: { academicSessionId: sessionId, classId: cls, subjectId: await subj("MAT") } })).id;
     csEng = (await m.prisma.classSubject.create({ data: { academicSessionId: sessionId, classId: cls, subjectId: await subj("ENG") } })).id;
     await m.assignTeacher(admin, { sectionId: secA, classSubjectId: csMathA, employeeId: t1, version: null });
@@ -55,17 +66,14 @@ describe.skipIf(!enabled)("academic timetable (integration)", () => {
   afterAll(async () => {
     const { prisma } = m;
     if (!prisma) return;
-    await prisma.timetableSlot.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.period.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.teacherAllocation.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.classSubject.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.section.deleteMany({ where: { academicSessionId: sessionId } });
-    await prisma.subject.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.schoolClass.deleteMany({ where: { code: { startsWith: tag } } });
-    await prisma.academicSession.deleteMany({ where: { id: sessionId } });
-    await removeStaffFixtures(prisma, tag);
-    await prisma.user.deleteMany({ where: { username: { startsWith: run } } });
-    await prisma.$disconnect();
+    try {
+      if (!ledger) return; // beforeAll failed before anything was created
+      const db = prismaRunner(prisma);
+      // Exact ids only: the ledger's rows and the rows that hang off them (foreign keys, created in this run).
+      await protectedCleanup(db, ledger, (await ledgerClosureSteps(db, ledger)).steps);
+    } finally {
+      await prisma.$disconnect();
+    }
   }, 180_000);
 
   it("saves a day's plan, refuses a stale screen, copies it to other days", async () => {
