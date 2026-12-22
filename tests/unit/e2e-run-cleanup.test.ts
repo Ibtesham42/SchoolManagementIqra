@@ -242,14 +242,14 @@ describe("e2e teardown against a real schema (PGlite, every migration)", () => {
 });
 
 describe("no broad deletes left in the e2e harness (source)", () => {
-  it("every DELETE in tests/e2e is the exact-id plan, the run's own rate-limit subjects, website.spec's captured ids, or enquiries.spec's one captured enquiry and its alerts", () => {
+  it("every DELETE in tests/e2e is the exact-id plan, the run's own rate-limit subjects, website.spec's captured ids, public-details.spec's captured posts (exact titles), or enquiries.spec's one captured enquiry and its alerts", () => {
     const dir = join(ROOT, "tests", "e2e");
     const deletes = readdirSync(dir)
       .filter((f) => f.endsWith(".ts"))
       .flatMap((f) => [...readFileSync(join(dir, f), "utf8").matchAll(/DELETE FROM[^`"]*/g)].map((m) => `${f}: ${m[0].trim()}`));
     for (const d of deletes) {
       expect(d, d).not.toMatch(/LIKE|~|starts_with|position\(.*username/i);
-      expect(d, d).toMatch(/^(run-cleanup\.ts: DELETE FROM$|e2e-clients\.ts: DELETE FROM rate_limit_bucket WHERE EXISTS \(SELECT 1 FROM unnest\(\$1::text\[\]\)|website\.spec\.ts: DELETE FROM cms_\w+ WHERE (id|album_id) = ANY\(\$1\)|website\.spec\.ts: DELETE FROM stored_file WHERE id = ANY\(\$1\) AND uploaded_by_id = \$2|enquiries\.spec\.ts: DELETE FROM notification WHERE dedupe_key = \$1$|enquiries\.spec\.ts: DELETE FROM admission_enquiry WHERE id = \$1 AND guardian_name = \$2$|run-cleanup\.ts: DELETE FROM "\$\{s\.table\}")/);
+      expect(d, d).toMatch(/^(run-cleanup\.ts: DELETE FROM$|e2e-clients\.ts: DELETE FROM rate_limit_bucket WHERE EXISTS \(SELECT 1 FROM unnest\(\$1::text\[\]\)|website\.spec\.ts: DELETE FROM cms_\w+ WHERE (id|album_id) = ANY\(\$1\)|website\.spec\.ts: DELETE FROM stored_file WHERE id = ANY\(\$1\) AND uploaded_by_id = \$2|enquiries\.spec\.ts: DELETE FROM notification WHERE dedupe_key = \$1$|enquiries\.spec\.ts: DELETE FROM admission_enquiry WHERE id = \$1 AND guardian_name = \$2$|public-details\.spec\.ts: DELETE FROM cms_post WHERE id = ANY\(\$1\) AND created_by_id = \$2 AND title = ANY\(\$3\)$|run-cleanup\.ts: DELETE FROM "\$\{s\.table\}")/);
     }
     expect(readFileSync(join(dir, "global-setup.ts"), "utf8")).not.toMatch(/DELETE FROM/);
   });
