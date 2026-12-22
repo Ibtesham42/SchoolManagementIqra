@@ -24,6 +24,7 @@ export type NavIcon =
   | "events"
   | "website"
   | "enquiries"
+  | "assistant"
   | "reports";
 
 export interface NavItem {
@@ -135,6 +136,8 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/erp/website", label: "Website", icon: "website", anyOf: ["cms.read"] },
   // Phase 8C-M3: admission enquiries from the public website (personal data; the service also requires ALL scope).
   { href: "/erp/enquiries", label: "Enquiries", icon: "enquiries", anyOf: ["enquiry.read"] },
+  // Phase 9-M1: the public school assistant's settings, information and FAQs (public content only).
+  { href: "/erp/assistant", label: "Assistant", icon: "assistant", anyOf: ["chatbot.manage"] },
   { href: "/erp/users", label: "Users", icon: "users", anyOf: ["user.read"] },
   { href: "/erp/roles", label: "Roles", icon: "roles", anyOf: ["role.manage"] },
   {
