@@ -1,6 +1,13 @@
 # KI-118 Stage 1c — owner review of the deletion manifest
 
-**Status:** FOR OWNER REVIEW (2026-12-22). **Nothing has been deleted.** Prepared offline from the Stage 1b manifest file and the migration SQL in the repository; no database was contacted for this review.
+**Status:** SUPERSEDED — Stage 1c attempt 1 stopped safely (see §0). A new manifest (v3) must be produced by a repeated Stage 1b dry run and reviewed before any new attempt. **Nothing has been deleted.**
+
+## 0. Attempt 1 result (2026-12-22, owner-approved run)
+- Ran the executor on the Test branch (S-05 verified) with the manifest below (SHA-256 matched). After ~9 minutes the database refused one delete: `update or delete on table "student_enrollment" violates RESTRICT setting of foreign key constraint "fee_invoice_student_id_academic_session_id_fkey" on table "fee_invoice"`. The error aborted the single transaction, so **every change was rolled back** (including the receipt-trigger switch). Exit code 1. Not yet independently re-read (no database access was approved for that); the next read-only dry run will confirm the 44 sessions are still present.
+- **Cause:** five foreign keys reference `student_enrollment` by `(student_id, academic_session_id)` instead of its `id` (fee_invoice, student_fee_charge, student_concession, student_transport, certificate — all ON DELETE RESTRICT). The planner and both outside-reference checks followed only keys onto `id`, so at least one invoice linked that way was neither planned nor reported. Because all five are RESTRICT, the gap could only ever make the delete fail, never change rows silently.
+- **Fix (offline, 2026-12-22):** the planner now follows those keys (joined on every column pair; only rows created after the run started), proves ownership through the same join, and one shared `outsideReferences()` checks EVERY foreign key on all its columns, used by both the dry run and Stage 1c. Offline proof: 4 new PGlite tests (`integration-run-closure`), including an exact reproduction; unit 172 files / 4,098 tests ✔.
+- **Next:** repeat Stage 1b (read-only) → manifest v3 with its own SHA-256 → owner review → Stage 1c attempt 2.
+ Prepared offline from the Stage 1b manifest file and the migration SQL in the repository; no database was contacted for this review.
 
 ## 1. What is being approved
 - **Manifest:** `playwright/.cache/ki118-stage1b-manifest-2026-12-22.json` (git-ignored: it holds Test row ids).

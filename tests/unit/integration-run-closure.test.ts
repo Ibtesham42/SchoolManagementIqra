@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import type { Prisma } from "@/generated/prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ledgerClosureSteps, NEVER_PLANNED, plannedStorageKeys, readSchema } from "../integration/run-closure";
+import { ledgerClosureSteps, NEVER_PLANNED, outsideReferences, plannedStorageKeys, readSchema } from "../integration/run-closure";
 import { CleanupStopped, protectedCleanup, type LockedRunner } from "../integration/run-cleanup";
 import { RunLedger, type SqlRunner } from "../integration/run-ledger";
 
@@ -185,6 +185,83 @@ describe("integration cleanup: foreign-key closure over the run ledger", () => {
     for (const [t, id] of [["guardian", newGuardian], ["stored_file", file], ["generated_document", doc], ["generated_document", doc2], ["student", st]] as const) expect(await exists(t, id), `${t}`).toBe(false);
     expect(await exists("guardian", oldGuardian)).toBe(true);
     expect(await exists("stored_file", oldFile)).toBe(true);
+  });
+
+  // KI-118 Stage 1c (2026-12-22): fee_invoice references student_enrollment by (student_id, academic_session_id), not by
+  // its id. The planner followed only keys onto `id`, so such invoices were never planned and the enrollment delete
+  // hit the RESTRICT key (the database refused; the transaction rolled back; nothing was deleted).
+  async function enrolment(run: string, year: number, ledger: RunLedger) {
+    const s1 = ledger.record("academic_session", await session(`${run} ${year}`, year))[0]!;
+    const c1 = ledger.record("school_class", cuid())[0]!;
+    const code = `K${randomBytes(3).toString("hex").toUpperCase()}`; // class code ≤ 10 characters
+    await q(`INSERT INTO school_class (id, code, name, name_key, numeric_level, updated_at) VALUES ($1, $2, $2, $3, 1, now())`, [c1, code, code.toLowerCase()]);
+    const sec = cuid();
+    await q(`INSERT INTO section (id, academic_session_id, class_id, name, name_key, code, capacity, updated_at) VALUES ($1, $2, $3, 'A', 'a', $4, 40, now())`, [sec, s1, c1, `${code}-A`]);
+    const st = ledger.record("student", await student(s1, `${run}-k`))[0]!;
+    const enr = cuid();
+    await q(`INSERT INTO student_enrollment (id, student_id, academic_session_id, section_id, enrolled_on, updated_at) VALUES ($1, $2, $3, $4, $5, now())`, [enr, st, s1, sec, `${year}-06-01`]);
+    return { s1, st, enr };
+  }
+  const openingInvoice = async (st: string, s1: string, createdAt: string | null = null) => {
+    const id = cuid();
+    await q(
+      `INSERT INTO fee_invoice (id, invoice_no, student_id, academic_session_id, kind, due_on, subtotal, total, status, updated_at, created_at)
+       VALUES ($1, $2, $3, $4, 'OPENING_BALANCE', '2030-04-10', 100, 100, 'ISSUED', now(), COALESCE($5::timestamptz, now()))`,
+      [id, `OB-${id}`.slice(0, 40), st, s1, createdAt],
+    );
+    return id;
+  };
+
+  it("reads foreign keys onto other columns than id (fee_invoice → student_enrollment by student and session)", async () => {
+    const s = await readSchema(db);
+    expect(s.keyEdges).toContainEqual({ child: "fee_invoice", cols: ["student_id", "academic_session_id"], parent: "student_enrollment", pcols: ["student_id", "academic_session_id"], notNull: true });
+    // all five such keys in the schema are found
+    expect(s.keyEdges.map((e) => e.child).sort()).toEqual(["certificate", "fee_invoice", "student_concession", "student_fee_charge", "student_transport"]);
+  });
+
+  it("plans an invoice linked to a run enrollment only by (student, session), deletes it before the enrollment", async () => {
+    const run = newRun();
+    const ledger = await RunLedger.begin(db, run, "unit-closure", dir);
+    const { s1, st, enr } = await enrolment(run, 2006, ledger);
+    const inv = await openingInvoice(st, s1); // created in the run, not in the ledger, no id link to any run row
+    const plannedKeys = async (steps: { table: string; ids: readonly string[] }[]) => new Map(steps.map((x) => [x.table, new Set(x.ids)] as const));
+    const { steps, planned } = await ledgerClosureSteps(db, ledger);
+    expect(planned).toMatchObject({ fee_invoice: 1, student_enrollment: 1 });
+    const at = (t: string) => steps.findIndex((x) => x.table === t);
+    expect(at("fee_invoice")).toBeLessThan(at("student_enrollment"));
+    expect(await outsideReferences(db, await plannedKeys(steps))).toEqual([]);
+    await protectedCleanup(db, ledger, steps);
+    for (const [t, id] of [["fee_invoice", inv], ["student_enrollment", enr], ["student", st], ["academic_session", s1]] as const) expect(await exists(t, id), t).toBe(false);
+  });
+
+  it("an invoice from BEFORE the run on a run enrollment is not planned, and the outside-reference check reports it (RESTRICT)", async () => {
+    const run = newRun();
+    const ledger = await RunLedger.begin(db, run, "unit-closure", dir);
+    const { s1, st, enr } = await enrolment(run, 2007, ledger);
+    const old = await openingInvoice(st, s1, LONG_AGO);
+    const { steps, planned } = await ledgerClosureSteps(db, ledger);
+    expect(planned.fee_invoice).toBeUndefined();
+    const keys = new Map(steps.map((x) => [x.table, new Set(x.ids)] as const));
+    expect(await outsideReferences(db, keys)).toEqual([{ child: "fee_invoice", columns: "student_id, academic_session_id", parent: "student_enrollment", onDelete: "RESTRICT", rows: 1 }]);
+    await expect(protectedCleanup(db, ledger, steps)).rejects.toThrow();
+    expect(await exists("fee_invoice", old)).toBe(true);
+    expect(await exists("student_enrollment", enr)).toBe(true);
+    await q(`DELETE FROM fee_invoice WHERE id = $1`, [old]); // unit fixture only
+  });
+
+  it("the outside-reference check also covers ordinary keys onto id (with their ON DELETE action)", async () => {
+    const run = newRun();
+    const ledger = await RunLedger.begin(db, run, "unit-closure", dir);
+    const { s1, st } = await enrolment(run, 2008, ledger);
+    const { steps } = await ledgerClosureSteps(db, ledger);
+    const keys = new Map(steps.map((x) => [x.table, new Set(x.ids)] as const));
+    // Pretend the student was planned but its enrollment was not: the enrollment is now "outside".
+    keys.delete("student_enrollment");
+    const out = await outsideReferences(db, keys);
+    expect(out).toEqual(expect.arrayContaining([expect.objectContaining({ child: "student_enrollment", columns: "student_id", parent: "student", rows: 1 })]));
+    await protectedCleanup(db, ledger, steps);
+    expect(await exists("academic_session", s1)).toBe(false);
+    expect(await exists("student", st)).toBe(false);
   });
 
   it("a row from before the run that references a run row is never planned: the cleanup stops and keeps the ledger", async () => {

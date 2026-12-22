@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { Prisma } from "@/generated/prisma/client";
 import { integrationEnabled } from "../test-scope";
 import { retainedIds } from "./run-cleanup";
-import { ledgerClosureSteps, NEVER_PLANNED, plannedStorageKeys } from "./run-closure";
+import { ledgerClosureSteps, NEVER_PLANNED, outsideReferences, plannedStorageKeys } from "./run-closure";
 import { prismaRunner, RunLedger, type SqlRunner } from "./run-ledger";
 
 /**
@@ -209,44 +209,13 @@ describe.skipIf(!enabled)("KI-118 Stage 1b read-only removal dry run", () => {
         else nonRunUsers.push(`user ${u.id} (${u.employee_id ? "staff-linked" : u.guardian_id ? (gRun === run ? "guardian link, username/phone mismatch or not synthetic" : "guardian not planned by this run") : u.student_id ? "student not planned by this run" : "no person link"})`);
       }
 
-      // foreign keys whose parent column is `id` (single or composite), with the ON DELETE action
-      const fks = await db.rows<{ child: string; column: string; parent: string; del: string; child_has_id: boolean }>(Prisma.sql`
-        SELECT cc.relname AS child, ca.attname AS column, pc.relname AS parent, k.confdeltype::text AS del,
-               EXISTS (SELECT 1 FROM pg_attribute x WHERE x.attrelid = k.conrelid AND x.attname = 'id' AND NOT x.attisdropped) AS child_has_id
-        FROM pg_constraint k
-        JOIN pg_class cc ON cc.oid = k.conrelid
-        JOIN pg_class pc ON pc.oid = k.confrelid
-        CROSS JOIN LATERAL unnest(k.conkey, k.confkey) AS u(ck, pk)
-        JOIN pg_attribute ca ON ca.attrelid = k.conrelid AND ca.attnum = u.ck
-        JOIN pg_attribute pa ON pa.attrelid = k.confrelid AND pa.attnum = u.pk
-        WHERE k.contype = 'f' AND pa.attname = 'id' AND cc.relnamespace = current_schema()::regnamespace`);
-      const pkCols = async (table: string) =>
-        (
-          await db.rows<{ col: string }>(Prisma.sql`
-            SELECT a.attname AS col FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-            WHERE i.indrelid = ${table}::regclass AND i.indisprimary ORDER BY array_position(i.indkey::int2[], a.attnum)`)
-        ).map((r) => r.col);
-      const external: { child: string; column: string; parent: string; onDelete: string; rows: number }[] = [];
-      for (const fk of fks) {
-        const parents = [...(planned.get(fk.parent)?.keys() ?? [])];
-        if (!parents.length) continue;
-        const mine = planned.get(fk.child);
-        let outside = 0;
-        if (fk.child_has_id) {
-          const rows = await db.rows<{ id: string }>(Prisma.sql`SELECT id FROM ${ident(fk.child)} WHERE ${ident(fk.column)} = ANY(${parents}::text[])`);
-          outside = rows.filter((r) => !mine?.has(r.id)).length;
-        } else {
-          const cols = await pkCols(fk.child);
-          if (!cols.length) {
-            stops.push(`${fk.child} references planned ${fk.parent} rows and has no primary key`);
-            continue;
-          }
-          const sel = Prisma.join(cols.map((c, i) => Prisma.sql`${ident(c)}::text AS ${Prisma.raw(`k${i}`)}`), ", ");
-          const rows = await db.rows<Record<string, string>>(Prisma.sql`SELECT ${sel} FROM ${ident(fk.child)} WHERE ${ident(fk.column)} = ANY(${parents}::text[])`);
-          // same encoding as run-closure tupleStep ids: "a" for one-column keys, "a\u0000b" for two-column keys
-          outside = rows.filter((r) => !mine?.has(cols.map((_, i) => r[`k${i}`]).join("\u0000"))).length;
-        }
-        if (outside) external.push({ child: fk.child, column: fk.column, parent: fk.parent, onDelete: fk.del, rows: outside });
+      // every foreign key (single, composite, or onto other columns than `id`), joined on all its columns (shared check)
+      const plannedKeys = new Map<string, Set<string>>([...planned.entries()].map(([t, m]) => [t, new Set(m.keys())]));
+      let external: Awaited<ReturnType<typeof outsideReferences>> = [];
+      try {
+        external = await outsideReferences(db, plannedKeys);
+      } catch (e) {
+        stops.push(e instanceof Error ? e.message : "outside-reference check failed");
       }
 
       // audit actors of planned id rows
@@ -274,7 +243,7 @@ describe.skipIf(!enabled)("KI-118 Stage 1b read-only removal dry run", () => {
     if (checks.ki125.length) stops.push(`${checks.ki125.length} KI-125 row(s) in the plan`);
     if (checks.overlap.length) stops.push(`${checks.overlap.length} row(s) planned by two runs`);
     if (checks.nonRunUsers.length) stops.push(`${checks.nonRunUsers.length} planned user(s) not proven to be this run's: ${checks.nonRunUsers.slice(0, 5).join("; ")}`);
-    for (const x of checks.external) stops.push(`${x.rows} ${x.child}.${x.column} row(s) outside the manifest reference planned ${x.parent} rows (ON DELETE ${x.onDelete})`);
+    for (const x of checks.external) stops.push(`${x.rows} ${x.child}(${x.columns}) row(s) outside the manifest reference planned ${x.parent} rows (ON DELETE ${x.onDelete})`);
     if (checks.actorClass.other.length) stops.push(`${checks.actorClass.other.length} audit entr(ies) on planned rows by accounts that are not planned test runs (${[...new Set(checks.actorClass.other)].slice(0, 5).join(", ")})`);
     if (NEVER_PLANNED.size === 0) stops.push("NEVER_PLANNED is empty");
 

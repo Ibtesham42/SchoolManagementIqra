@@ -62,11 +62,25 @@ export interface FkEdge {
   notNull: boolean;
 }
 
+interface KeyEdge {
+  child: string;
+  cols: string[];
+  parent: string;
+  pcols: string[];
+  notNull: boolean;
+}
+
 interface Schema {
   /** Discovery edges: the foreign-key column that holds the parent's `id` (single-column or inside a composite key). */
   edges: FkEdge[];
   /** Every foreign key between two tables, for ordering (composite keys included; `notNull` false only when clearable). */
   order: FkEdge[];
+  /**
+   * Foreign keys that reference OTHER columns than the parent's `id` (KI-118 Stage 1c, 2026-12-22): e.g.
+   * fee_invoice(student_id, academic_session_id) → student_enrollment(student_id, academic_session_id). Followed by
+   * joining on every column pair, from planned parent ids.
+   */
+  keyEdges: KeyEdge[];
   /** Tables whose primary key is a single text `id`. */
   idTables: Set<string>;
   /** Primary-key columns of the other tables (two-column link tables, one-column extensions). */
@@ -84,19 +98,21 @@ export async function readSchema(db: SqlRunner): Promise<Schema> {
     FROM pg_constraint k
     JOIN pg_class cc ON cc.oid = k.conrelid
     JOIN pg_class pc ON pc.oid = k.confrelid
-    CROSS JOIN LATERAL unnest(k.conkey, k.confkey) AS u(ck, pk)
+    CROSS JOIN LATERAL unnest(k.conkey, k.confkey) WITH ORDINALITY AS u(ck, pk, ord)
     JOIN pg_attribute ca ON ca.attrelid = k.conrelid AND ca.attnum = u.ck
     JOIN pg_attribute pa ON pa.attrelid = k.confrelid AND pa.attnum = u.pk
     WHERE k.contype = 'f' AND cc.relnamespace = current_schema()::regnamespace
-    ORDER BY 2, 3`);
+    ORDER BY 2, k.oid, u.ord`);
   const edges: FkEdge[] = [];
   const order: FkEdge[] = [];
+  const keyEdges: KeyEdge[] = [];
   const byConstraint = new Map<number, typeof parts>();
   for (const p of parts) byConstraint.set(p.oid, [...(byConstraint.get(p.oid) ?? []), p]);
   for (const cols of byConstraint.values()) {
     const idCol = cols.find((c) => c.pcol === "id");
     const any = cols[0]!;
     if (idCol) edges.push({ child: idCol.child, column: idCol.column, parent: idCol.parent, notNull: idCol.not_null });
+    else keyEdges.push({ child: any.child, cols: cols.map((c) => c.column), parent: any.parent, pcols: cols.map((c) => c.pcol), notNull: cols.every((c) => c.not_null) });
     // Clearing a composite key's id column alone would break its other columns' meaning: only single-column keys are cut.
     order.push({ child: any.child, column: (idCol ?? any).column, parent: any.parent, notNull: any.n > 1 || cols.some((c) => c.not_null) });
   }
@@ -117,7 +133,8 @@ export async function readSchema(db: SqlRunner): Promise<Schema> {
     if (cols.length === 1 && cols[0]!.column === "id" && cols[0]!.type === "text") idTables.add(table);
     else pk.set(table, cols.map((c) => c.column));
   }
-  return { edges, order, idTables, pk };
+  keyEdges.sort((a, b) => `${a.child}.${a.cols.join(",")}`.localeCompare(`${b.child}.${b.cols.join(",")}`));
+  return { edges, order, keyEdges, idTables, pk };
 }
 
 /** Planned rows of one table: ids (id tables) or exact primary-key tuples (link tables). */
@@ -127,6 +144,8 @@ interface Planned {
   tuples: Map<string, string[]>;
   /** Foreign keys through which rows of this table were found: column → parent table. */
   via: Map<string, string>;
+  /** Non-id foreign keys through which rows were found (joined on every column pair to a planned parent). */
+  viaKey: KeyEdge[];
   /** UPWARD tables only: planned rows that point at these rows, as "child table" → referencing column. */
   refBy: Map<string, string>;
 }
@@ -159,7 +178,7 @@ export async function ledgerClosureSteps(db: SqlRunner, ledger: RunLedger, opts:
   const plan = new Map<string, Planned>();
   const get = (t: string) => {
     let p = plan.get(t);
-    if (!p) plan.set(t, (p = { ids: new Set(), tuples: new Map(), via: new Map(), refBy: new Map() }));
+    if (!p) plan.set(t, (p = { ids: new Set(), tuples: new Map(), via: new Map(), viaKey: [], refBy: new Map() }));
     return p;
   };
   const snapshot = ledger.snapshot().rows;
@@ -202,6 +221,23 @@ export async function ledgerClosureSteps(db: SqlRunner, ledger: RunLedger, opts:
         p.via.set(e.column, e.parent);
         for (const r of rows) p.tuples.set(`${r.a}\u0000${r.b}`, cols[1] ? [r.a, r.b] : [r.a]);
       }
+    }
+    // Non-id foreign keys: child rows joined on every column pair to a planned parent, created in this run.
+    for (const e of schema.keyEdges) {
+      if (never.has(e.child) || e.child === e.parent) continue;
+      if (!schema.idTables.has(e.parent)) continue; // parents are found by id; a non-id parent is never planned by id
+      const parents = [...(plan.get(e.parent)?.ids ?? [])];
+      const key = `key:${e.child}.${e.cols.join(",")}`;
+      if (parents.length === 0 || seen.get(key) === parents.length) continue;
+      seen.set(key, parents.length);
+      const created = await createdColumn(db, e.child);
+      if (!created) throw new Error(`run-closure: ${e.child} references run rows through (${e.cols.join(", ")}) but has no creation time to prove the run created them; nothing planned`);
+      if (!schema.idTables.has(e.child)) throw new Error(`run-closure: ${e.child} references run rows through (${e.cols.join(", ")}) but has no text id; nothing planned`);
+      const rows = await db.rows<{ id: string }>(Prisma.sql`SELECT c."id" FROM ${ident(e.child)} c JOIN ${ident(e.parent)} p ON ${joinOn(e)} WHERE p."id" = ANY(${parents}::text[]) AND c.${ident(created)} >= ${ledger.startedAt}::timestamptz ORDER BY 1`);
+      if (rows.length === 0) continue;
+      const p = get(e.child);
+      if (!p.viaKey.includes(e)) p.viaKey.push(e);
+      for (const r of rows) if (!p.ids.has(r.id)) (p.ids.add(r.id), (changed = true));
     }
     // Files a planned row points to, created in this run (see UPWARD).
     for (const e of schema.edges) {
@@ -302,6 +338,10 @@ async function proofSql(db: SqlRunner, ledger: RunLedger, table: string, p: Plan
   for (const [column, parent] of p.via) {
     const parents = [...(plan.get(parent)?.ids ?? [])];
     if (parents.length) alts.push(Prisma.sql`${alias}${ident(column)} = ANY(${parents}::text[])`);
+  }
+  for (const e of p.viaKey) {
+    const parents = [...(plan.get(e.parent)?.ids ?? [])];
+    if (parents.length) alts.push(Prisma.sql`EXISTS (SELECT 1 FROM ${ident(e.parent)} p WHERE p."id" = ANY(${parents}::text[]) AND ${Prisma.join(e.cols.map((c, i) => Prisma.sql`p.${ident(e.pcols[i]!)} = ${alias}${ident(c)}`), " AND ")})`);
   }
   for (const [child, column] of p.refBy) {
     const cp = plan.get(child);
@@ -436,4 +476,59 @@ export async function plannedStorageKeys(db: SqlRunner, plan: ClosurePlan): Prom
   const ids = plan.steps.filter((s) => s.table === "stored_file").flatMap((s) => [...s.ids]);
   if (ids.length === 0) return [];
   return (await db.rows<{ k: string }>(Prisma.sql`SELECT "storage_key" AS k FROM "stored_file" WHERE "id" = ANY(${ids}::text[]) ORDER BY 1`)).map((r) => r.k);
+}
+
+/** `c.<col> = p.<pcol>` for every column pair of a foreign key. */
+function joinOn(e: { cols: string[]; pcols: string[] }): Prisma.Sql {
+  return Prisma.join(e.cols.map((c, i) => Prisma.sql`c.${ident(c)} = p.${ident(e.pcols[i]!)}`), " AND ");
+}
+
+export interface OutsideReference {
+  child: string;
+  columns: string;
+  parent: string;
+  onDelete: string;
+  rows: number;
+}
+
+/**
+ * Rows OUTSIDE a plan that reference a planned row through ANY foreign key — single-column, composite, or one that
+ * references other columns than `id` — joined on every column pair, with the key's ON DELETE action. Read-only.
+ * `planned`: table → keys (id tables: ids; other tables: primary-key values joined by NUL). Used by the KI-118 dry run
+ * and by Stage 1c before its first delete (KI-118 Stage 1c, 2026-12-22: the earlier check followed only keys onto `id`).
+ */
+export async function outsideReferences(db: SqlRunner, planned: Map<string, Set<string>>): Promise<OutsideReference[]> {
+  const schema = await readSchema(db);
+  const fks = await db.rows<{ oid: number; child: string; parent: string; del: string; ccol: string; pcol: string }>(Prisma.sql`
+    SELECT k.oid::int AS oid, cc.relname AS child, pc.relname AS parent, k.confdeltype::text AS del, ca.attname::text AS ccol, pa.attname::text AS pcol
+    FROM pg_constraint k
+    JOIN pg_class cc ON cc.oid = k.conrelid
+    JOIN pg_class pc ON pc.oid = k.confrelid
+    CROSS JOIN LATERAL unnest(k.conkey, k.confkey) WITH ORDINALITY AS u(ck, pk, ord)
+    JOIN pg_attribute ca ON ca.attrelid = k.conrelid AND ca.attnum = u.ck
+    JOIN pg_attribute pa ON pa.attrelid = k.confrelid AND pa.attnum = u.pk
+    WHERE k.contype = 'f' AND cc.relnamespace = current_schema()::regnamespace
+    ORDER BY k.oid, u.ord`);
+  const byFk = new Map<number, { child: string; parent: string; del: string; cols: string[]; pcols: string[] }>();
+  for (const r of fks) {
+    const fk = byFk.get(r.oid) ?? { child: r.child, parent: r.parent, del: r.del, cols: [], pcols: [] };
+    fk.cols.push(r.ccol);
+    fk.pcols.push(r.pcol);
+    byFk.set(r.oid, fk);
+  }
+  const ACTION: Record<string, string> = { a: "NO ACTION", r: "RESTRICT", c: "CASCADE", n: "SET NULL", d: "SET DEFAULT" };
+  const out: OutsideReference[] = [];
+  for (const fk of byFk.values()) {
+    const parentKeys = planned.get(fk.parent);
+    if (!parentKeys?.size) continue;
+    if (!schema.idTables.has(fk.parent)) throw new Error(`outsideReferences: planned rows of ${fk.parent} (no text id) can't be checked; nothing removed`);
+    const childKey = schema.idTables.has(fk.child) ? ["id"] : schema.pk.get(fk.child);
+    if (!childKey?.length) throw new Error(`outsideReferences: ${fk.child} references planned rows and has no primary key; nothing removed`);
+    const sel = Prisma.join(childKey.map((c, i) => Prisma.sql`c.${ident(c)}::text AS ${Prisma.raw(`k${i}`)}`), ", ");
+    const rows = await db.rows<Record<string, string>>(Prisma.sql`SELECT DISTINCT ${sel} FROM ${ident(fk.child)} c JOIN ${ident(fk.parent)} p ON ${joinOn(fk)} WHERE p."id" = ANY(${[...parentKeys]}::text[])`);
+    const mine = planned.get(fk.child);
+    const n = rows.filter((r) => !mine?.has(childKey.map((_, i) => r[`k${i}`]).join("\u0000"))).length;
+    if (n) out.push({ child: fk.child, columns: fk.cols.join(", "), parent: fk.parent, onDelete: ACTION[fk.del] ?? fk.del, rows: n });
+  }
+  return out;
 }
