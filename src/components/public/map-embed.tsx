@@ -5,7 +5,7 @@
  */
 export function MapEmbed({ src, title }: { src: string; title: string }) {
   return (
-    <div className="overflow-hidden rounded-xl border">
+    <div className="overflow-hidden rounded-md border">
       <iframe
         src={src}
         title={title}

@@ -23,7 +23,7 @@ export function EnquiryForm({ stamp }: { stamp: string }) {
   const o = state.outcome;
   if (o?.status === "ok") {
     return (
-      <div role="status" className="flex items-start gap-3 rounded-xl border bg-card p-5">
+      <div role="status" className="flex items-start gap-3 rounded-md border bg-card p-5">
         <CheckCircle2 aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
         <div>
           <p className="font-semibold">Thank you. Your enquiry has been sent.</p>

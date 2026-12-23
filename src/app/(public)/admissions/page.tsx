@@ -15,13 +15,17 @@ export default function AdmissionsPage() {
   return (
     <>
       <CmsPageView slug="admissions" fallbackTitle="Admissions" />
-      <section aria-labelledby="enquiry" className="border-t">
-        <div className="mx-auto grid w-full max-w-3xl gap-4 px-4 py-8 md:py-12">
-          <h2 id="enquiry" className="text-2xl font-semibold tracking-tight">
-            Admission enquiry
-          </h2>
-          <p className="text-muted-foreground">Send your details and the admission office will contact you.</p>
-          <EnquiryForm stamp={formStamp()} />
+      <section aria-labelledby="enquiry" className="border-t bg-muted">
+        <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-6 px-4 py-9 md:py-14 lg:grid-cols-[1fr_2fr] lg:gap-12">
+          <div>
+            <h2 id="enquiry" className="scroll-mt-4 text-2xl font-bold text-primary md:text-[1.75rem]">
+              Admission enquiry
+            </h2>
+            <p className="mt-2 max-w-prose text-muted-foreground">Send your details and the admission office will contact you.</p>
+          </div>
+          <div className="rounded-md border bg-background p-4 sm:p-6">
+            <EnquiryForm stamp={formStamp()} />
+          </div>
         </div>
       </section>
     </>

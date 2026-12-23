@@ -10,7 +10,7 @@ export function SchoolContact({ profile, className }: { profile: ContactProfile;
     <ul className={className ?? "grid gap-3"}>
       {addressLines.length > 0 && (
         <li className="flex gap-3">
-          <MapPin aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
+          <MapPin aria-hidden="true" className="mt-0.5 size-5 shrink-0 opacity-80" />
           <address className="not-italic">
             {addressLines.map((l) => (
               <span key={l} className="block">
@@ -22,7 +22,7 @@ export function SchoolContact({ profile, className }: { profile: ContactProfile;
       )}
       {phones.map((p) => (
         <li key={p} className="flex items-center gap-3">
-          <Phone aria-hidden="true" className="size-5 shrink-0 text-primary" />
+          <Phone aria-hidden="true" className="size-5 shrink-0 opacity-80" />
           <a href={`tel:${p.replace(/[^\d+]/g, "")}`} className="inline-flex min-h-11 items-center underline-offset-4 hover:underline">
             {p}
           </a>
@@ -30,7 +30,7 @@ export function SchoolContact({ profile, className }: { profile: ContactProfile;
       ))}
       {email && (
         <li className="flex items-center gap-3">
-          <Mail aria-hidden="true" className="size-5 shrink-0 text-primary" />
+          <Mail aria-hidden="true" className="size-5 shrink-0 opacity-80" />
           <a href={`mailto:${email}`} className="inline-flex min-h-11 items-center break-all underline-offset-4 hover:underline">
             {email}
           </a>

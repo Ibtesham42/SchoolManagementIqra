@@ -43,7 +43,7 @@ export async function PageSections({ sections }: { sections: Section[] }) {
           const rows = c.kind === "EVENT" ? await listUpcomingEvents() : (await listPublishedPosts(c.kind, 1)).rows;
           const posts = rows.slice(0, c.count).map((p) => {
             const when = c.kind === "EVENT" && p.eventStartsAt ? p.eventStartsAt : p.publishAt;
-            return { href: `${POST_AREA[c.kind]}/${encodeURIComponent(p.slug)}`, title: p.title, summary: p.summary, dateLabel: formatDate(when, tz), dateTime: when.toISOString(), pinned: p.isPinned };
+            return { href: `${POST_AREA[c.kind]}/${encodeURIComponent(p.slug)}`, title: p.title, summary: p.summary, dateLabel: formatDate(when, tz), dateTime: when.toISOString(), pinned: p.isPinned, imageSrc: p.coverFileId ? fileSrc(p.coverFileId) : null, location: c.kind === "EVENT" ? p.eventLocation : null };
           });
           const empty = { NOTICE: "No notices at the moment.", NEWS: "No news yet.", EVENT: "No upcoming events." }[c.kind];
           return <PostsSection key={key} heading={c.heading} label={POST_LABEL[c.kind]} posts={posts} moreHref={POST_AREA[c.kind]} emptyText={empty} />;

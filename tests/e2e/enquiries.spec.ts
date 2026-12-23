@@ -215,7 +215,7 @@ test.describe.serial("Phase 8C-M3 admission enquiries", () => {
     test.skip(info.project.name !== "desktop-chrome", "sets its own widths");
     await withContext(browser, anon(360), async (p) => {
       await p.goto("/erp/enquiries");
-      await p.waitForURL((u) => u.pathname === "/login");
+      await p.waitForURL((u) => u.pathname === "/admin/login");
     });
   });
 });

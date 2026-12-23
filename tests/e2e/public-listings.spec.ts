@@ -50,7 +50,7 @@ test.describe("Phase 8C-M2 public listings", () => {
           const res = await p.goto(l.path);
           expect(res?.status(), `${l.path} ${w}`).toBe(200);
           await expect(p.getByRole("heading", { level: 1, name: l.h1 })).toBeVisible();
-          await expect(p.getByRole("banner").getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
+          await expect(p.getByRole("banner").getByRole("link", { name: "Parent & student login", exact: true })).toBeVisible();
           expect(await p.content()).not.toMatch(/prisma|postgres(ql)?:\/\/|stack trace/i);
           await checkPage(p, `${l.path} ${w}`);
         });

@@ -29,7 +29,7 @@ export default async function ErpLayout({ children }: { children: ReactNode }) {
       >
         Skip to main content
       </a>
-      <aside className="hidden border-r bg-background lg:block">
+      <aside className="erp-side hidden border-r bg-background text-foreground lg:block">
         <SidebarNav items={items} />
       </aside>
 

@@ -90,7 +90,7 @@ test("pages ship a nonce-based CSP, aren't cached, and run without CSP violation
   page.on("console", (m) => {
     if (/Content Security Policy|Refused to (execute|load|apply)/i.test(m.text())) violations.push(m.text());
   });
-  for (const path of ["/login", "/forgot-password", "/reset-password", "/"]) {
+  for (const path of ["/login", "/admin/login", "/forgot-password", "/reset-password", "/"]) {
     const res = await page.goto(path);
     const csp = res!.headers()["content-security-policy"] ?? "";
     expect(csp).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/=]{20,}' 'strict-dynamic'/);
@@ -121,6 +121,6 @@ test("cron cleanup endpoint rejects requests without the secret", async ({ reque
 test("ERP admin routes require a session", async ({ page }) => {
   for (const path of ["/erp/users", "/erp/users/new", "/erp/roles", "/erp/roles/new", "/erp/account"]) {
     await page.goto(path);
-    await expect(page).toHaveURL(/\/login$/);
+    await expect(page).toHaveURL(/\/admin\/login$/);
   }
 });

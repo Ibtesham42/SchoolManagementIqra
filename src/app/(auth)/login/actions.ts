@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { loginSchema, login } from "@/modules/identity/auth.service";
 import { changeOwnPassword, changePasswordSchema } from "@/modules/identity/password.service";
-import { clearSessionCookie, clientIpHash, homePath, requireAuth, setSessionCookie } from "@/lib/auth/context";
+import { clearSessionCookie, clientIpHash, getAuthContext, homePath, requireAuth, setSessionCookie } from "@/lib/auth/context";
 import { revokeSession, sessionCookieName } from "@/lib/auth/session";
 import { formString, fromError, type ActionState } from "@/lib/action-state";
 
@@ -53,9 +53,11 @@ export async function changePasswordAction(_prev: ActionState, formData: FormDat
   redirect(home);
 }
 
+/** Staff go back to /admin/login, families to /login. */
 export async function logoutAction() {
+  const ctx = await getAuthContext().catch(() => null);
   const token = (await cookies()).get(sessionCookieName())?.value;
   if (token) await revokeSession(token).catch(() => undefined);
   await clearSessionCookie();
-  redirect("/login");
+  redirect(ctx && !ctx.portal ? "/admin/login" : "/login");
 }

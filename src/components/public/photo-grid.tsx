@@ -11,9 +11,9 @@ export function PhotoGrid({ photos }: { photos: Photo[] }) {
       {photos.map((p, i) => (
         <li key={`${i}-${p.src}`}>
           <figure className="grid gap-2">
-            <a href={p.src} className="block rounded-xl focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
+            <a href={p.src} className="block rounded-md focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none">
               {/* eslint-disable-next-line @next/next/no-img-element -- PUBLIC cms image through the gated file route */}
-              <img src={p.src} alt={p.alt} className="aspect-[4/3] w-full rounded-xl object-cover" loading={i < 3 ? "eager" : "lazy"} />
+              <img src={p.src} alt={p.alt} className="aspect-[4/3] w-full rounded-md object-cover" loading={i < 3 ? "eager" : "lazy"} />
             </a>
             {p.caption && <figcaption className="text-sm text-muted-foreground break-words">{p.caption}</figcaption>}
           </figure>

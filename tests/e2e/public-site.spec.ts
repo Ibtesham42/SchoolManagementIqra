@@ -52,7 +52,7 @@ test.describe("Phase 8C-M1 public site", () => {
       for (const w of WIDTHS) {
         await visit(browser, w, path, async (p) => {
           await expect(p.getByRole("link", { name: "Skip to content" })).toBeAttached();
-          await expect(p.getByRole("banner").getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
+          await expect(p.getByRole("banner").getByRole("link", { name: "Parent & student login", exact: true })).toBeVisible();
           await expect(p.getByRole("contentinfo").getByRole("link", { name: "Verify a certificate or document" })).toBeVisible();
           expect(await p.content()).not.toMatch(/prisma|postgres(ql)?:\/\/|stack trace/i);
           await checkPage(p, `${path} ${w}`);

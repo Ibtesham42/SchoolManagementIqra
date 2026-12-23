@@ -10,18 +10,18 @@ export function RichText({ text, className }: { text: string; className?: string
   const blocks = parseRichText(text);
   if (blocks.length === 0) return null;
   return (
-    <div className={className ?? "grid gap-4 leading-relaxed"}>
+    <div className={className ?? "grid max-w-prose grid-cols-1 gap-4 text-[1.0625rem] leading-relaxed break-words"}>
       {blocks.map((b, i) => {
         switch (b.t) {
           case "h2":
             return (
-              <h2 key={i} className="text-xl font-semibold">
+              <h2 key={i} className="mt-3 text-2xl font-bold text-primary first:mt-0">
                 {inlines(b.c)}
               </h2>
             );
           case "h3":
             return (
-              <h3 key={i} className="text-lg font-semibold">
+              <h3 key={i} className="mt-1 text-lg font-semibold first:mt-0">
                 {inlines(b.c)}
               </h3>
             );

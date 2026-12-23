@@ -13,7 +13,7 @@ import { fileSrc, POST_AREA, POST_LABEL } from "./site-data";
 type Kind = "NOTICE" | "NEWS" | "EVENT";
 
 const EMPTY: Record<Kind, string> = { NOTICE: "No notices at the moment.", NEWS: "No news yet.", EVENT: "No events have been published." };
-const BACK = "inline-flex min-h-11 items-center font-medium text-primary underline-offset-4 hover:underline";
+const BACK = "inline-flex min-h-11 items-center font-medium text-primary underline underline-offset-4";
 
 /** Pure: a published post → a list card. Events are dated by their start, the rest by their publish date. */
 export function toPostListItem(kind: Kind, p: PublicPostSummary, timeZone: string): PostListItem {
@@ -44,18 +44,18 @@ export async function PostListingPage({ kind, page }: { kind: Kind; page: number
   return (
     <>
       <PageHeading title={POST_LABEL[kind]} />
-      <div className="mx-auto grid w-full max-w-6xl gap-8 px-4 py-8">
+      <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-10 px-4 py-8 md:py-12">
         {kind === "EVENT" && page === 1 && (
-          <section aria-labelledby="upcoming" className="grid gap-4">
-            <h2 id="upcoming" className="text-2xl font-semibold tracking-tight">
+          <section aria-labelledby="upcoming" className="grid grid-cols-1 gap-4">
+            <h2 id="upcoming" className="text-2xl font-bold text-primary">
               Upcoming
             </h2>
             <PostList items={upcoming.map((p) => toPostListItem(kind, p, tz))} emptyText="No upcoming events." />
           </section>
         )}
-        <section aria-labelledby="all" className="grid gap-4">
+        <section aria-labelledby="all" className="grid grid-cols-1 gap-4">
           {kind === "EVENT" && (
-            <h2 id="all" className="text-2xl font-semibold tracking-tight">
+            <h2 id="all" className="text-2xl font-bold text-primary">
               All events
             </h2>
           )}
@@ -116,10 +116,10 @@ export async function PostDetailPage({ kind, slug }: { kind: Kind; slug: string 
           )}
         </dl>
       </PageHeading>
-      <div className="mx-auto grid w-full max-w-3xl gap-6 px-4 py-8">
+      <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-6 px-4 py-8 md:py-12">
         {post.coverFileId && (
           // eslint-disable-next-line @next/next/no-img-element -- PUBLIC cms image through the gated file route
-          <img src={fileSrc(post.coverFileId)} alt="" className="w-full rounded-xl object-cover" />
+          <img src={fileSrc(post.coverFileId)} alt="" className="aspect-video w-full max-w-3xl rounded-md bg-muted object-contain" />
         )}
         <RichText text={post.body} />
         <p>

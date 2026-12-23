@@ -9,6 +9,10 @@ export const SYSTEM_PAGES = [
   { slug: "academics", title: "Academics" },
   { slug: "admissions", title: "Admissions" },
   { slug: "contact", title: "Contact us" },
+  { slug: "principal-message", title: "Principal's message" },
+  { slug: "history-vision", title: "History and vision" },
+  { slug: "facilities", title: "Facilities" },
+  { slug: "staff", title: "Our staff" },
 ] as const;
 export type SystemPageSlug = (typeof SYSTEM_PAGES)[number]["slug"];
 

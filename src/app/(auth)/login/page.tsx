@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAuthContext, homePath } from "@/lib/auth/context";
 import { getSchoolName } from "@/modules/settings/settings.public";
@@ -16,13 +17,16 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   if (signedIn) redirect(homePath(signedIn));
   const { reset } = await searchParams;
   return (
-    <AuthCard eyebrow={await getSchoolName()} title="Sign in" description="Staff, parent and student portal">
+    <AuthCard eyebrow={await getSchoolName()} title="Sign in" description="Parent and student portal">
       {reset === "1" && (
         <Alert role="status" className="mb-4">
           <AlertDescription>{RESET_COMPLETED_MESSAGE}</AlertDescription>
         </Alert>
       )}
       <LoginForm />
+      <Link href="/admin/login" className="mt-2 flex min-h-11 items-center justify-center border-t pt-2 text-sm text-primary underline-offset-4 hover:underline">
+        School staff? Admin login
+      </Link>
     </AuthCard>
   );
 }

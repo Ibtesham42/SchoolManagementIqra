@@ -150,7 +150,7 @@ async function auditPage(browser: Browser, route: string, url: string, statePath
       await page.waitForLoadState("networkidle").catch(() => undefined);
       const status = res?.status() ?? 0;
       const h1 = (await page.locator("h1").allInnerTexts()).join(" | ");
-      const onLogin = new URL(page.url()).pathname === "/login";
+      const onLogin = new URL(page.url()).pathname.endsWith("/login");
       if (status >= 400 || onLogin || ERROR_SCREENS.some((t) => h1.includes(t))) add("render", `status ${status}${onLogin ? ", sent to /login" : ""}${h1 ? `, h1: ${h1}` : ""}`);
 
       const axe = await new AxeBuilder({ page }).analyze();

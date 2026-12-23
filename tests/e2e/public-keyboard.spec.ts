@@ -91,7 +91,7 @@ test.describe("Phase 8D-G3 public keyboard and focus", () => {
   test("360 px: the Menu opens and closes from the keyboard and its links are reachable", async ({ browser }) => {
     const { ctx, page } = await open(browser, "/", 360);
     try {
-      const summary = page.locator("header details > summary");
+      const summary = page.locator("header details[data-menu='phone'] > summary");
       test.skip((await summary.count()) === 0, "no menu items are published on Test");
       await summary.focus();
       await page.keyboard.press("Enter");

@@ -28,11 +28,11 @@ export const homePath = (ctx: AuthContext) => homePathFor(accountKind(ctx), !!ct
  * Users with a pending forced password change are sent to the change-password page
  * unless the caller explicitly opts in (only that page and its action do).
  * Phase 6A-M2 (ADR-045): portal accounts never use the ERP — they are sent to /portal. Only callers shared by both
- * shells (the change-password action) pass `allowPortal`.
+ * shells (the change-password action) pass `allowPortal`. No session → the staff sign-in, /admin/login.
  */
 export async function requireAuth(opts: { allowPendingPasswordChange?: boolean; allowPortal?: boolean } = {}): Promise<AuthContext> {
   const ctx = await getAuthContext();
-  if (!ctx) redirect("/login");
+  if (!ctx) redirect(opts.allowPortal ? "/login" : "/admin/login");
   if (ctx.portal && !opts.allowPortal) redirect(homePath(ctx));
   if (ctx.mustChangePassword && !opts.allowPendingPasswordChange) redirect(homePath(ctx));
   return ctx;

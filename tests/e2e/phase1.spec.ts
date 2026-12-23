@@ -30,14 +30,14 @@ test.skip(!process.env.E2E_DATABASE_URL, "PENDING: needs a seeded development/te
 test("public homepage shows the configured school name and portal link", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Demo Public School");
-  await expect(page.getByRole("link", { name: "Portal sign in" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Parent & student login" })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await expectNoSeriousA11yViolations(page);
 });
 
 test("ERP requires a session", async ({ page }) => {
   await page.goto("/erp");
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/admin\/login$/);
 });
 
 test("wrong password gives a generic error and no session", async ({ page }, info) => {
@@ -45,7 +45,7 @@ test("wrong password gives a generic error and no session", async ({ page }, inf
   await login(page, c.teacher, "definitely-wrong-password");
   await expect(page.locator('form [role="alert"]')).toHaveText("Invalid username or password.");
   await page.goto("/erp");
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/admin\/login$/);
   await expectNoSeriousA11yViolations(page);
 });
 
@@ -79,9 +79,9 @@ test("forced password change cannot be bypassed, then the dashboard works", asyn
   await expectNoSeriousA11yViolations(page);
 
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/admin\/login$/);
   await page.goto("/erp");
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/admin\/login$/);
 });
 
 test("teacher sees the dashboard without admin-only panels", async ({ page }, info) => {

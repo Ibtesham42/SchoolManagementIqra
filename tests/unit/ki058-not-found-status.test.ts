@@ -67,8 +67,8 @@ let currentCtx: AuthContext | null = null;
 const getStudent = vi.fn();
 
 vi.mock("@/lib/auth/context", () => ({
-  // Same contract as the real requireAuth: no session → redirect("/login") (throws NEXT_REDIRECT).
-  requireAuth: vi.fn(async () => (currentCtx ? currentCtx : redirect("/login"))),
+  // Same contract as the real requireAuth: no session → redirect("/admin/login") (throws NEXT_REDIRECT).
+  requireAuth: vi.fn(async () => (currentCtx ? currentCtx : redirect("/admin/login"))),
 }));
 vi.mock("@/modules/students/students.service", () => ({
   canBrowseStudents: (ctx: AuthContext) => {
@@ -154,9 +154,9 @@ describe("KI-058 regression: student profile page outcomes", () => {
     expect(getStudent).toHaveBeenCalledWith(currentCtx, STUDENT.id);
   });
 
-  it("unauthenticated: redirect to /login (HTTP 307), no student data read", async () => {
+  it("unauthenticated: redirect to /admin/login (HTTP 307), no student data read", async () => {
     const digest = await digestOf(call());
-    expect(digest).toMatch(/^NEXT_REDIRECT;replace;\/login;307;/);
+    expect(digest).toMatch(/^NEXT_REDIRECT;replace;\/admin\/login;307;/);
     expect(getStudent).not.toHaveBeenCalled();
   });
 

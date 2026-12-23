@@ -15,7 +15,7 @@ export default async function AssistantPage() {
   return (
     <>
       <PageHeading title="Ask the school" />
-      <div className="mx-auto grid w-full max-w-3xl gap-6 px-4 py-8 md:py-12">
+      <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-6 px-4 py-8 md:py-12">
       {settings.enabled ? (
         <>
           <p className="text-muted-foreground">{settings.greeting}</p>
@@ -23,7 +23,7 @@ export default async function AssistantPage() {
           <p className="text-sm text-muted-foreground">Answers come from information the school has published. For anything about your own child or account, please sign in to the portal.</p>
         </>
       ) : (
-        <p className="rounded-md border bg-muted/40 p-4">The assistant is not available at the moment. Please contact the school office.</p>
+        <p className="max-w-prose text-lg">The assistant is not available at the moment. Please contact the school office.</p>
       )}
       </div>
     </>

@@ -13,7 +13,7 @@ export default async function DownloadsPage() {
   return (
     <>
       <PageHeading title="Downloads" />
-      <div className="mx-auto grid w-full max-w-6xl gap-6 px-4 py-8">
+      <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-6 px-4 py-8 md:py-12">
         <DownloadGroups groups={groups} />
       </div>
     </>

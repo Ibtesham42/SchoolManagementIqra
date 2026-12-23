@@ -23,10 +23,10 @@ export default async function AlbumPage({ params }: Props) {
       <PageHeading title={album.title} intro={album.description}>
         {album.occasionOn && <p className="mt-2 text-sm text-muted-foreground">{formatDateOnly(album.occasionOn)}</p>}
       </PageHeading>
-      <div className="mx-auto grid w-full max-w-6xl gap-6 px-4 py-8">
+      <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-6 px-4 py-8 md:py-12">
         <PhotoGrid photos={album.images.map((i) => ({ src: fileSrc(i.fileId), alt: i.altText, caption: i.caption }))} />
         <p>
-          <Link href="/gallery" className="inline-flex min-h-11 items-center font-medium text-primary underline-offset-4 hover:underline">
+          <Link href="/gallery" className="inline-flex min-h-11 items-center font-medium text-primary underline underline-offset-4">
             All albums
           </Link>
         </p>

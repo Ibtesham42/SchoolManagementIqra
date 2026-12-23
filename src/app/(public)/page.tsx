@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { getPublishedPage } from "@/modules/cms/cms.public";
+import { getPublishedPage, listPublishedAlbums, listPublishedPosts, listUpcomingEvents } from "@/modules/cms/cms.public";
 import { getSchoolProfilePublic } from "@/modules/settings/settings.public";
-import { SchoolContact } from "@/components/public/school-contact";
+import { WelcomeHome } from "@/components/public/welcome-home";
+import { pageExcerpt } from "./excerpt";
 import { PageSections } from "./page-sections";
-import { contactProfile } from "./site-data";
+import { toPostListItem } from "./post-views";
+import { fileSrc } from "./site-data";
 
 export async function generateMetadata(): Promise<Metadata> {
   const [page, profile] = await Promise.all([getPublishedPage("home"), getSchoolProfilePublic()]);
@@ -12,8 +13,9 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 /**
- * Phase 8C-M1 — the public home page: the PUBLISHED "home" snapshot. With nothing published (P8-O8, owner-approved
- * 2026-12-16) it shows the school profile from settings — name, address, phones, email — and the sign-in link.
+ * Phase 8C-M1 — the public home page: the PUBLISHED "home" snapshot. With nothing published it is put together from
+ * whatever else is published (notices, news, events, albums, the opening of the Principal's and About pages), links to the
+ * public pages and the contact details in settings (owner request 2026-12-23, replacing P8-O8's sign-in link). Nothing about the school is invented.
  */
 export default async function HomePage() {
   const [page, profile] = await Promise.all([getPublishedPage("home"), getSchoolProfilePublic()]);
@@ -25,15 +27,36 @@ export default async function HomePage() {
       </>
     );
   }
+  const place = [profile.address?.city, profile.address?.state].filter((x) => !!x && x.trim() !== "").join(", ");
+  const [notices, news, events, albums, principal, about] = await Promise.all([
+    listPublishedPosts("NOTICE", 1),
+    listPublishedPosts("NEWS", 1),
+    listUpcomingEvents(),
+    listPublishedAlbums(1),
+    getPublishedPage("principal-message"),
+    getPublishedPage("about"),
+  ]);
+  const tz = profile.timezone;
+  const cover = albums.rows.find((a) => a.coverFileId);
   return (
-    <div className="mx-auto grid w-full max-w-3xl gap-6 px-4 py-12 text-center sm:py-16">
-      <h1 className="text-3xl font-bold tracking-tight text-balance sm:text-4xl">{profile.name}</h1>
-      <SchoolContact profile={contactProfile(profile)} className="mx-auto grid gap-3 text-left" />
-      <p>
-        <Link href="/login" className="inline-flex min-h-11 items-center rounded-md bg-primary px-5 font-medium text-primary-foreground hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
-          Portal sign in
-        </Link>
-      </p>
-    </div>
+    <>
+      <WelcomeHome
+        schoolName={profile.name}
+        place={place || null}
+        photo={cover?.coverFileId ? { src: fileSrc(cover.coverFileId), alt: cover.coverAlt ?? "" } : null}
+        notices={notices.rows.slice(0, 4).map((p) => toPostListItem("NOTICE", p, tz))}
+        news={news.rows.slice(0, 3).map((p) => toPostListItem("NEWS", p, tz))}
+        events={events.slice(0, 3).map((p) => toPostListItem("EVENT", p, tz))}
+        principal={pageExcerpt(principal)}
+        about={pageExcerpt(about)}
+      />
+      <PageSections
+        sections={[
+          ...(albums.rows.length > 0 ? [{ type: "gallery" as const, content: { heading: "Photo gallery", count: 4 } }] : []),
+          { type: "call_to_action", content: { heading: "Thinking of joining us?", text: "Send an admission enquiry and the admission office will contact you.", cta: { label: "Send an enquiry", href: "/admissions#enquiry" } } },
+          { type: "contact_details", content: { heading: "Contact us", showMap: true } },
+        ]}
+      />
+    </>
   );
 }

@@ -117,5 +117,5 @@ export async function revokeSessionsAction(_prev: ActionState, fd: FormData): Pr
   } catch (e) {
     return fromError(e);
   }
-  redirect("/login"); // you signed yourself out everywhere, including this device
+  redirect("/admin/login"); // you signed yourself out everywhere, including this device
 }

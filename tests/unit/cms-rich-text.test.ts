@@ -52,7 +52,7 @@ describe("rich text — grammar", () => {
   it("headings, lists, paragraphs with line breaks", () => {
     const b = parseRichText("## Admissions\n\nOpen now.\nCall us.\n\n- Form\n- Fee\n\n1. Apply\n2. Visit\n\n### Note");
     expect(b.map((x) => x.t)).toEqual(["h2", "p", "ul", "ol", "h3"]);
-    expect(html("Line one\nLine two")).toBe('<div class="grid gap-4 leading-relaxed"><p>Line one<br/>Line two</p></div>');
+    expect(html("Line one\nLine two")).toBe('<div class="grid max-w-prose grid-cols-1 gap-4 text-[1.0625rem] leading-relaxed break-words"><p>Line one<br/>Line two</p></div>');
   });
 
   it("bold, italic, escapes; unclosed markers stay literal", () => {

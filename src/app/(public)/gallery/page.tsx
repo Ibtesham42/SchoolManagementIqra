@@ -22,7 +22,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: Prom
   return (
     <>
       <PageHeading title="Gallery" />
-      <div className="mx-auto grid w-full max-w-6xl gap-6 px-4 py-8">
+      <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-6 px-4 py-8 md:py-12">
         <AlbumList albums={albums} emptyText={page > 1 ? "There is nothing on this page." : "No photos yet."} />
         <Pager basePath="/gallery" page={page} hasMore={hasMore} />
       </div>
