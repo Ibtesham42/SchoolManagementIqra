@@ -180,6 +180,7 @@
 | P8-O6 | Publish model | ✔ **(rec., approved)** Page-level snapshot (§2.3); posts, downloads and albums publish per row with a window |
 | P8-O7 | Menu changes | ✔ **(rec., approved)** `cms.publish` only, immediate, audited |
 | P8-O8 | Empty site | ✔ **(rec., approved)** With nothing published, `/` shows the school profile (name, address, phones) and the sign-in link — today's behaviour |
+| P8-O8a | Empty site (2026-12-23, owner request) | Replaces P8-O8: with nothing published, `/` shows the school name, links to the public pages, published notices / events and contact details. Family sign-in in the header, staff sign-in (`/admin/login`) in the footer |
 | P8-O9 | Bot protection | ✔ **(rec., approved 2026-12-17)** Hidden honeypot field, minimum fill time and server-side rate limits; **no CAPTCHA** (free-only policy, ADR-016) |
 | P8-O10 | Public notices vs internal notices | ✔ **(rec., approved)** Separate models (§1); the ERP never copies portal notices to the public site |
 

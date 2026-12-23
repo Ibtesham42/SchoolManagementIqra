@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+- Fixed on phones and tablets (KI-142): the admission form, users list and inventory import no longer run off the screen; list links in seven ERP areas are easier to tap; days off in the staff attendance calendar are readable.
+- **Public website design (2026-12-23):** own look for the public site and family sign-in (navy, one accent, serif headings; `.site` tokens in `globals.css`), a menu bar that marks the current page, a phone menu that closes after use, links between related pages, ruled lists instead of card grids, and a home page built from published content. The ERP sidebar and Admin login use slate. Fixed: a very long word could make a page wider than a phone.
+- **Public website first (2026-12-23):** default website navigation and a full home page before any content is published; standard CMS pages for the principal's message, history and vision, facilities and staff; separate staff sign-in at `/admin/login` (`/admin`, `/admin/dashboard` open the ERP).
+
 ### Added (Phase 8 — public website; in progress on a feature branch; not released)
 - Website content screens for staff (in progress): pages and their sections, notices, news, events, downloads, photo albums and menus, all usable on a phone. Staff who can only edit prepare drafts; someone with publishing rights puts them on the website.
 - Website content management (in progress): public notices, news and events with display periods, downloadable PDFs, photo albums (photos resized and stripped of location data) and header / footer menus. Nothing appears on the site until someone with publishing rights publishes it, and draft files stay private.

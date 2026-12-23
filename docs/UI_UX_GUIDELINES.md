@@ -50,3 +50,11 @@ Button, Input, Select, Combobox (searchable, async), DatePicker (keyboard input 
 ## Print & PDF
 
 ID cards: CR80 (85.6 × 54 mm), 10 per A4 with crop marks. Certificates/receipts: A4 portrait with school letterhead from settings. Receipts also offer A5 / thermal-80mm variants (configurable).
+
+## Public website (2026-12-23)
+
+- Theme: `.site` in `src/app/globals.css` overrides the shared tokens for the public pages and family sign-in only; `.erp-side` is the ERP sidebar. Do not hard-code colours in components.
+- `--site-accent` is for marks on navy or beside a heading, never for text on white. Navy bands carry `on-navy` so focus rings stay visible.
+- Lists of posts and downloads are ruled lists; photos keep a fixed ratio so nothing moves while loading. Page grids use `grid-cols-1` so a long word wraps.
+- Text about the school comes from settings or published CMS content only. The default home page leaves out any part with nothing published.
+- Check at 320, 375, 390, 430, 768, 1024 and 1440 px.
