@@ -108,7 +108,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
                 {result.rows.map((b) => (
                   <TableRow key={b.id}>
                     <TableCell>
-                      <Link href={href(b.id)} className="font-medium underline-offset-4 hover:underline">
+                      <Link href={href(b.id)} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center font-medium underline-offset-4 hover:underline">
                         {b.title}
                       </Link>
                     </TableCell>

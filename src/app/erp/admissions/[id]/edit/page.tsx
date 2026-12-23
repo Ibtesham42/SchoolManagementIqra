@@ -47,7 +47,7 @@ export default async function EditAdmissionPage({ params, searchParams }: { para
 
   if (app.status !== "DRAFT") {
     return (
-      <div className="mx-auto grid max-w-3xl gap-4">
+      <div className="mx-auto grid max-w-3xl grid-cols-1 gap-4">
         {header}
         <Alert>
           <AlertDescription>Only drafts can be edited. An approver can return this application to draft for corrections.</AlertDescription>
@@ -113,7 +113,7 @@ export default async function EditAdmissionPage({ params, searchParams }: { para
               <ul className="mt-1 list-disc pl-5">
                 {missing.map((m) => (
                   <li key={m.message}>
-                    <Link className="underline" href={`/erp/admissions/${id}/edit?step=${m.step}`}>
+                    <Link className="underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center" href={`/erp/admissions/${id}/edit?step=${m.step}`}>
                       {m.message}
                     </Link>
                   </li>
@@ -165,7 +165,7 @@ export default async function EditAdmissionPage({ params, searchParams }: { para
   }
 
   return (
-    <div className="mx-auto grid max-w-3xl gap-4">
+    <div className="mx-auto grid max-w-3xl grid-cols-1 gap-4">
       {header}
       <StepNav id={id} current={step} />
       <Card>

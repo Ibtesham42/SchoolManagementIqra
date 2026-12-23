@@ -131,7 +131,13 @@ test.describe("Phase 8D G2 public detail pages", () => {
       await publish(browser, k);
       const path = await withPage(browser, anonCtx(360), async (a) => {
         expect((await a.goto(k.listing))?.status()).toBe(200);
-        await a.getByRole("link", { name: k.title }).click();
+        if (k.kind === "EVENT") {
+          // By design a future event is listed twice: once under "Upcoming", once under "All events" (post-views).
+          for (const region of ["Upcoming", "All events"]) await expect(a.getByRole("region", { name: region, exact: true }).getByRole("link", { name: k.title })).toHaveCount(1);
+          await a.getByRole("region", { name: "Upcoming", exact: true }).getByRole("link", { name: k.title }).click();
+        } else {
+          await a.getByRole("link", { name: k.title }).click();
+        }
         await a.waitForURL((u) => u.pathname.startsWith(`${k.listing}/`));
         return new URL(a.url()).pathname;
       });
@@ -141,7 +147,7 @@ test.describe("Phase 8D G2 public detail pages", () => {
           await expect(a.getByRole("heading", { level: 1, name: k.title })).toBeVisible();
           await expect(a.getByRole("heading", { level: 2, name: "Synthetic heading" })).toBeVisible();
           await expect(a.getByRole("listitem").filter({ hasText: "second item" })).toBeVisible();
-          await expect(a.getByRole("banner").getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
+          await expect(a.getByRole("banner").getByRole("link", { name: "Parent & student login", exact: true })).toBeVisible();
           if (k.kind === "EVENT") await expect(a.getByText("Synthetic hall")).toBeVisible();
           await checkPage(a, `${k.kind} ${w}`);
         });

@@ -22,7 +22,7 @@ export function DocList({ rows }: { rows: DocRow[] }) {
       {rows.map((r) => (
         <li key={r.id} className="grid gap-1 rounded-xl border p-3 text-sm sm:grid-cols-[1fr_auto] sm:items-center sm:gap-3">
           <span className="grid gap-0.5">
-            <Link href={`/erp/school-documents/${r.id}`} className="font-medium underline-offset-4 hover:underline">
+            <Link href={`/erp/school-documents/${r.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center font-medium underline-offset-4 hover:underline">
               {r.title}
             </Link>
             <span className="text-muted-foreground">

@@ -46,7 +46,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
               {r.rows.map((e) => (
                 <li key={e.id} className="grid gap-1 rounded-xl border p-3 text-sm sm:grid-cols-[1fr_auto] sm:items-center">
                   <span className="grid gap-0.5">
-                    <Link href={`/erp/events/${e.id}`} className="font-medium underline-offset-4 hover:underline">
+                    <Link href={`/erp/events/${e.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center font-medium underline-offset-4 hover:underline">
                       {e.title}
                     </Link>
                     <span className="text-muted-foreground">

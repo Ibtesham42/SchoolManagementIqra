@@ -93,7 +93,7 @@ export default async function CertificatesPage({ searchParams }: { searchParams:
           <ul className="grid gap-3 md:hidden">
             {r.rows.map((c) => (
               <li key={c.id} className="grid gap-1 rounded-xl border p-4">
-                <Link href={`/erp/certificates/${c.id}`} className="font-medium underline-offset-4 hover:underline">
+                <Link href={`/erp/certificates/${c.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center font-medium underline-offset-4 hover:underline">
                   {TYPE_LABEL[c.type]} {c.serialNo ? <span className="font-mono">{c.serialNo}</span> : "(draft)"}
                   {c.copyKind === "DUPLICATE" ? " · duplicate" : ""}
                 </Link>
@@ -121,7 +121,7 @@ export default async function CertificatesPage({ searchParams }: { searchParams:
               {r.rows.map((c) => (
                 <tr key={c.id} className="border-b">
                   <td className="py-2 pr-2">
-                    <Link href={`/erp/certificates/${c.id}`} className="font-mono underline-offset-4 hover:underline">
+                    <Link href={`/erp/certificates/${c.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center font-mono underline-offset-4 hover:underline">
                       {c.serialNo ?? "Draft"}
                     </Link>
                     {c.copyKind === "DUPLICATE" ? " (duplicate)" : ""}

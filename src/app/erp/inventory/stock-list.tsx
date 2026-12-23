@@ -21,7 +21,7 @@ export function StockList({ rows }: { rows: StockRow[] }) {
       <ul className="grid gap-3 md:hidden">
         {rows.map((r) => (
           <li key={r.id} className="grid gap-1 rounded-xl border p-4">
-            <Link href={`/erp/inventory/items/${r.id}`} className="font-medium underline-offset-4 hover:underline">
+            <Link href={`/erp/inventory/items/${r.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center font-medium underline-offset-4 hover:underline">
               {r.name}
             </Link>
             <span className="flex flex-wrap items-center gap-2 text-sm">
@@ -47,7 +47,7 @@ export function StockList({ rows }: { rows: StockRow[] }) {
           {rows.map((r) => (
             <tr key={r.id} className="border-b">
               <td className="py-2 pr-2">
-                <Link href={`/erp/inventory/items/${r.id}`} className="underline-offset-4 hover:underline">
+                <Link href={`/erp/inventory/items/${r.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center underline-offset-4 hover:underline">
                   {r.name}
                 </Link>
               </td>

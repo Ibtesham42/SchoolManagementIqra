@@ -121,7 +121,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
           </Card>
 
           {/* Mobile cards */}
-          <ul className="grid gap-2 md:hidden">
+          <ul className="grid grid-cols-1 gap-2 md:hidden">
             {rows.map((u) => (
               <li key={u.id}>
                 <Link href={`/erp/users/${u.id}`} className="block rounded-xl border bg-background p-4 active:bg-muted">

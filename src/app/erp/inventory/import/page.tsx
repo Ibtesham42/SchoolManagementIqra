@@ -32,7 +32,7 @@ export default async function InventoryImportPage({ searchParams }: { searchPara
   const code = (await searchParams).template;
   const templateError = typeof code === "string" && code in INVENTORY_TEMPLATE_MESSAGES ? INVENTORY_TEMPLATE_MESSAGES[code as keyof typeof INVENTORY_TEMPLATE_MESSAGES] : null;
   return (
-    <div className="mx-auto grid max-w-3xl gap-4">
+    <div className="mx-auto grid max-w-3xl grid-cols-1 gap-4">
       <PageHeader title="Import inventory" description="Bring in what the school already has: the stock on hand and the asset register." />
       <InventoryTabs current="import" manage />
       {templateError && (

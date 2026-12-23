@@ -136,12 +136,12 @@ export function MonthView({
                 <li
                   key={day.date}
                   aria-current={day.date === today ? "date" : undefined}
-                  className="flex min-h-11 flex-col items-center justify-center rounded-md border aria-[current=date]:border-primary aria-[current=date]:border-2 data-[off=true]:bg-muted data-[absent=true]:border-destructive"
+                  className="group flex min-h-11 flex-col items-center justify-center rounded-md border aria-[current=date]:border-primary aria-[current=date]:border-2 data-[off=true]:bg-muted data-[absent=true]:border-destructive"
                   data-off={day.kind !== "working" || !day.onRolls}
                   data-absent={day.mark?.status === "ABSENT"}
                 >
                   <span className="sr-only">{`${formatDateOnly(d(day.date))}: ${t.label}`}</span>
-                  <span aria-hidden="true" className="text-muted-foreground">
+                  <span aria-hidden="true" className="text-muted-foreground group-data-[off=true]:text-foreground">
                     {Number(day.date.slice(8))}
                   </span>
                   <span aria-hidden="true" className="font-medium">

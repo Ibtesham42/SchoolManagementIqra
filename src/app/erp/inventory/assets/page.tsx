@@ -65,7 +65,7 @@ export default async function AssetsPage({ searchParams }: { searchParams: Promi
         <ul className="grid gap-2">
           {r.rows.map((a) => (
             <li key={a.id} className="grid gap-1 rounded-xl border p-3 text-sm sm:grid-cols-[10rem_1fr_auto] sm:items-center sm:gap-3">
-              <Link href={`/erp/inventory/assets/${a.id}`} className="font-mono underline-offset-4 hover:underline">
+              <Link href={`/erp/inventory/assets/${a.id}`} className="pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center font-mono underline-offset-4 hover:underline">
                 {a.assetTag}
               </Link>
               <span>
