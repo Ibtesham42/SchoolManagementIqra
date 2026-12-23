@@ -21,7 +21,7 @@ This is a real product used for daily administration. No placeholder buttons, no
 | Forms | Server actions + `useActionState` + Zod (`lib/action-state.ts`, `components/erp/form.tsx`); the same Zod schema validates on the server. React Hook Form is not installed |
 | DB | **Neon Postgres Free** with `pgvector`; Prisma 7 + `@prisma/adapter-pg`. Runtime → pooled `DATABASE_URL`; CLI/migrations → `DIRECT_URL` (`prisma.config.ts`) |
 | Auth | Custom DB-backed sessions, Argon2id (`@node-rs/argon2`) |
-| Files | *Planned (Phase 2/8):* public media → Cloudinary Free / local; private documents → local or S3-compatible, **app-encrypted**, served only via authorized route. Not implemented yet |
+| Files | *Planned (Phase 2/8):* public media → Cloudinary Free / local; private documents → local or S3-compatible, **app-encrypted**, served only via authorized route. `local` and `vercel-blob` (private store, ADR-062) are implemented; `s3` and Cloudinary are not |
 | Email | Provider interface: `log` (dev preview, default) / Resend Free |
 | PDF | *Planned (Phase 2):* `@react-pdf/renderer` (server-side). Not installed yet |
 | Import/Export | `exceljs` 4.4.0 + `papaparse` 5.7.2 (owner-approved 2026-11-20; patched 2026-12-23, KI-128; uuid overridden to 11.1.1). Security overrides `cross-spawn` 7.1.2 + `effect` 3.22.6 + `mysql2` 3.27.0 for the Prisma CLI (KI-111, KI-128); CI audit gate is `--audit-level=high`, in-memory reader `lib/import/tabular.ts` (size, zip-bomb, row/column caps). First user: marks import (4C-M4). The generic ImportJob pipeline (Phases 2–7) is not built yet |
@@ -118,7 +118,7 @@ Prisma 7 notes: the client is generated to `src/generated/prisma` (import from `
 
 ## Documentation index (`docs/`)
 
-PROJECT_COMPLETION_ROADMAP (everything left before go-live, prioritised) · DEVELOPMENT_ROADMAP (current phases) · PHASE_1_6_CLOSURE_REVIEW (phase GO/NO-GO) · PHASE_2A_DB_VERIFICATION_CHECKLIST · NEON_SETUP_GUIDE · LOCAL_UI_AUDIT · PROJECT_PLAN (historical) · FREE_TIER · SYSTEM_ARCHITECTURE · DATABASE_SCHEMA · DATABASE_RELATIONSHIPS · API_DOCUMENTATION · AUTHENTICATION_AND_RBAC · SECURITY · UI_UX_GUIDELINES · DEPLOYMENT · ENVIRONMENT_VARIABLES · TESTING_STRATEGY · DEVELOPMENT_PROGRESS · CHANGELOG · ROADMAP · KNOWN_ISSUES · BACKUP_AND_RECOVERY · UAT_PLAN · OPERATIONS_RUNBOOK · ADMIN_TRAINING_GUIDE
+PROJECT_COMPLETION_ROADMAP (everything left before go-live, prioritised) · DEVELOPMENT_ROADMAP (current phases) · PHASE_1_6_CLOSURE_REVIEW (phase GO/NO-GO) · PHASE_2A_DB_VERIFICATION_CHECKLIST · NEON_SETUP_GUIDE · LOCAL_UI_AUDIT · PROJECT_PLAN (historical) · FREE_TIER · SYSTEM_ARCHITECTURE · DATABASE_SCHEMA · DATABASE_RELATIONSHIPS · API_DOCUMENTATION · AUTHENTICATION_AND_RBAC · SECURITY · UI_UX_GUIDELINES · DEPLOYMENT · VERCEL_DEPLOYMENT (the only host, ADR-062) · ENVIRONMENT_VARIABLES · TESTING_STRATEGY · DEVELOPMENT_PROGRESS · CHANGELOG · ROADMAP · KNOWN_ISSUES · BACKUP_AND_RECOVERY · UAT_PLAN · OPERATIONS_RUNBOOK · ADMIN_TRAINING_GUIDE
 
 ## Claude Code setup (`.claude/`)
 

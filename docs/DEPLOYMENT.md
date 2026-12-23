@@ -1,5 +1,7 @@
 # Deployment
 
+> **2026-12-23: Vercel is the only application host (ADR-062).** Follow [VERCEL_DEPLOYMENT.md](VERCEL_DEPLOYMENT.md). The host-neutral notes below stay for reference.
+
 Status (2026-11-08): **not deployed anywhere.** CI (offline gate) is green on GitHub. Neon is not yet configured; the production host is not chosen (FREE_TIER.md). Production steps will be verified in Roadmap Phase 10 (DEVELOPMENT_ROADMAP.md); every deployment needs explicit owner approval.
 Free-tier limits and hosting terms: **docs/FREE_TIER.md** (read it before choosing a host).
 
@@ -20,7 +22,7 @@ Branch rules: never run `migrate dev`/`reset` against `production`; production o
 
 | Component | Free-tier option | Notes |
 |---|---|---|
-| App | Host whose terms allow institutional use (see FREE_TIER.md). The build is `next build` → `.next/standalone` → `node server.js` (Node 26) | **Not** Vercel Hobby (non-commercial personal use only) |
+| App | Vercel (ADR-062, VERCEL_DEPLOYMENT.md); a paid plan for a school in production | The build also runs anywhere as `.next/standalone` → `node server.js` (Node 26) |
 | Database | Neon Free `production` branch | Scale-to-zero adds ~0.5–1 s to the first request after 5 min idle |
 | Private files | Encrypted local disk on the app server, or private S3-compatible bucket | App-side encryption; downloads only through the authorized route |
 | Public media | Cloudinary Free | Logos, banners, gallery |

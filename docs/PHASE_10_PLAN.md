@@ -1,5 +1,7 @@
 # Phase 10 plan: production readiness
 
+> **Host decided 2026-12-23: Vercel only (ADR-062).** The host comparison below is kept as history; the steps are in VERCEL_DEPLOYMENT.md.
+
 **Status:** DRAFT for owner approval (2026-12-22). Design and preparation only; nothing deployed, no database touched. Every Production step (host account, migrations, seed, deployment, DNS) needs the owner's explicit approval. Builds on: DEPLOYMENT.md, BACKUP_AND_RECOVERY.md, FREE_TIER.md, SECURITY.md, ADR-016 (free only, no payment method), ADR-018 (storage abstraction), ADR-024 (dynamic pages, nonce CSP). No approved decision is changed here; where a choice is needed it is listed in §9.
 
 ---

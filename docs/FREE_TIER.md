@@ -37,6 +37,7 @@ Limits below were checked on 2026-11-08 from the providers' own pages where poss
 | Option | Cost | Production for a school? | Notes |
 |---|---|---|---|
 | **Vercel Hobby** | Free | **No.** Vercel's docs: "the Hobby plan restricts users to non-commercial, personal use only." | Fine for a developer's personal preview deployments during development. Runtime logs 1 h; 4 active-CPU-hours/month. |
+| **Vercel Pro** | Paid | Yes | Chosen host (ADR-062, 2026-12-23). Not free: bought only by the owner, with a spending limit set first |
 | **Render Free web service** | Free | **No.** Render's docs say not to use free instances for production; spins down after 15 min idle (~1 min cold start); suspended when monthly hours run out. | Usable for demos. |
 | **Netlify Free** | Free | Unconfirmed. Community answers say commercial use is allowed; official terms not verified; sites pause when monthly credits run out. | Verify ToS before use. |
 | **School-owned server / PC** (+ Cloudflare Tunnel free) | Hardware only | **Yes**, if the school operates it | Most realistic zero-recurring-cost production; needs backups & uptime care. |

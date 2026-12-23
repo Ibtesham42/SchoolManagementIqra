@@ -6,6 +6,9 @@ Names only — **never commit values**. `.env.example` mirrors this list with em
 |---|---|---|
 | `DATABASE_URL` | yes | Neon **pooled** connection string (host contains `-pooler`), used by the app at runtime |
 | `DIRECT_URL` | yes | Neon **direct** (non-pooled) connection string, used by Prisma CLI for migrations (`prisma.config.ts`) |
+| `APP_DATABASE_ENDPOINT_ID` | Vercel | Neon endpoint (`ep-…`) this deployment may use; it refuses to run on any other. With `FORBIDDEN_ENDPOINT_IDS` it keeps a demo away from Production (VERCEL_DEPLOYMENT.md) |
+| `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Vercel | 32 bytes, base64. Keeps forms in open pages valid across deployments |
+| `DEMO_*` | demo | Only in `.env.demo`, never in `.env` or on Vercel (VERCEL_DEPLOYMENT.md) |
 | `TEST_DATABASE_URL` | for integration tests | Connection string of a separate Neon **`test`** branch. Tests use only this URL and are skipped without it — they never touch development or production data |
 | `TEST_TARGET_BRANCH_ID`, `TEST_TARGET_ENDPOINT_ID` | **required for integration tests** (S-05, 2026-11-10) | The Neon **test** branch id (`br-…`) and endpoint id (`ep-…`). Not secrets. `npm run test:integration` refuses to start unless `TEST_DATABASE_URL`'s host is this endpoint, it is neither development (`SEED_TARGET_*`) nor in `FORBIDDEN_*`, no database variable is set in the shell, and the live server (read-only) reports exactly this branch/endpoint |
 | `E2E_TARGET_BRANCH_ID`, `E2E_TARGET_ENDPOINT_ID` | e2e only (S-06) | Allow-list for the database behind `E2E_DATABASE_URL` (development or test). Not secrets |
@@ -29,7 +32,7 @@ Names only — **never commit values**. `.env.example` mirrors this list with em
 | `DOCUMENT_VERIFICATION_KEY` | yes | 32-byte base64 key used **only** to hash document verification codes (ADR-031). Must differ from `DATA_ENCRYPTION_KEY` and `DATA_HMAC_KEY` (validated at start-up and by `env:check`). If lost, documents issued under it can no longer be verified — keep a copy in the password manager |
 | `DOCUMENT_VERIFICATION_KEY_VERSION` | no (default 1) | Integer 1–32767; stored on every issued document |
 | `DOCUMENT_VERIFICATION_KEY_V<n>` | after rotation | Rotated-out key for version `<n>` so older documents keep verifying. Must be 32 bytes, must not equal the current key, and `<n>` must not be the current version. Keep for as long as documents of that version should verify |
-| `PRIVATE_STORAGE_DRIVER` | yes | `local` (default; files on disk, PRIVATE ones encrypted by the app) or `s3` (any S3-compatible bucket; files encrypted by the app before upload). **`s3` is not implemented yet** — selecting it fails at first upload/download with a clear error (KI-034) |
+| `PRIVATE_STORAGE_DRIVER` | yes | `local` (default; files on disk, PRIVATE ones encrypted by the app) or `vercel-blob` (a private Vercel Blob store, ADR-062; Vercel supplies its credentials) or `s3` (any S3-compatible bucket; files encrypted by the app before upload). **`s3` is not implemented yet** — selecting it fails at first upload/download with a clear error (KI-034) |
 | `PRIVATE_STORAGE_LOCAL_DIR` | local | **Required** when the driver is `local` (checked by `npm run env:check:offline`) (uploads/downloads fail without it). Absolute path **outside** the project folder and `public/`; holds `public/` (logo) and `private/` (encrypted) sub-trees. Back it up with the database (BACKUP_AND_RECOVERY) |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | s3 | Private bucket only — never public-read |
 | `PUBLIC_MEDIA_DRIVER` | yes | `local` (default) or `cloudinary` — **public CMS media only** |
@@ -48,7 +51,7 @@ Names only — **never commit values**. `.env.example` mirrors this list with em
 | `USAGE_CAP_EMAIL_SENT`, `USAGE_CAP_MEDIA_UPLOADS` | optional | Override daily free-tier caps (defaults 90 and 200) |
 | `SMS_PROVIDER` | optional | `none` (default). SMS has no genuinely free provider in India; deferred (ROADMAP). |
 | `RATE_LIMIT_DRIVER` | yes | `postgres` (default, works across instances, no Redis needed) \| `memory` (single-process dev) |
-| `CRON_SECRET` | prod | Bearer token for `POST /api/cron/cleanup` (≥ 32 random characters; the endpoint refuses all calls when unset). Same value goes into the scheduler (e.g. GitHub Actions secret) |
+| `CRON_SECRET` | prod | Bearer token for `GET` / `POST /api/cron/cleanup` (≥ 32 random characters; the endpoint refuses all calls when unset). Same value goes into the scheduler (e.g. GitHub Actions secret) |
 | `LOG_LEVEL` | optional | default `info` |
 | `SEED_SUPERADMIN_USERNAME`, `SEED_SUPERADMIN_PASSWORD` | seed only | Initial Super Admin; forced password change on first login |
 
