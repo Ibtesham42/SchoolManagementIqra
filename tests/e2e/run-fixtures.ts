@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { createAuditRecords } from "./audit-records-fixture";
 import { createHrFixture } from "./hr-fixture";
 import { createPhase7Fixture, type Phase7Fixture } from "./phase7-fixture";
 import { createPortalFixture, enrollFixtureChild, type PortalFixture } from "./portal-fixture";
@@ -45,10 +46,11 @@ export async function createRunFixtures(db: Db, ledger: LedgerBuilder, opts: { p
   // KI-031 UI audit (ui-audit.spec): a ready Super Admin, and a synthetic family whose parent is already activated, so
   // every portal page can be opened without the activation flow; HR / payroll rows; the Phase 7 journeys' fixture.
   const auditAdmin = ledger.username("audit-admin");
-  await account(auditAdmin, "SUPER_ADMIN", "E2E Audit Admin", false);
+  const auditAdminId = await account(auditAdmin, "SUPER_ADMIN", "E2E Audit Admin", false);
   const family = await createPortalFixture(db, ledger, "ui-audit", roleId("PARENT"), { passwordHash: opts.passwordHash });
   const child = await enrollFixtureChild(db, ledger, { studentId: family.ownStudentId, sessionId: family.sessionId });
   await createHrFixture(db, ledger);
+  await createAuditRecords(db, ledger, { child, studentId: family.ownStudentId, createdById: auditAdminId });
   creds.phase7 = await createPhase7Fixture(db, ledger, { child, superAdminRoleId: roleId("SUPER_ADMIN"), passwordHash: opts.passwordHash, actorLabel: E2E_ACTOR_LABEL });
   creds["ui-audit"] = { admin: auditAdmin, readyAdmin: auditAdmin, teacher: auditAdmin, password: opts.password, newPassword: opts.password, portal: family };
   return creds;

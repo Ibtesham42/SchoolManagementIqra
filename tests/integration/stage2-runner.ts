@@ -20,13 +20,16 @@ import { compareSnapshots, type Snapshot } from "./stage2-table-check";
  */
 export interface FileRun { exit: number; output: string }
 export interface Result { file: string; sha256: string; exit: number; passed: number; failed: number; skipped: number; seconds: number; ledgersLeft: number; tables: "OK" | "STOP" | "NONE"; notes: string[]; outcome: "passed" | "failed" | "unsafe"; reason?: string }
-export interface RunInfo { kind: "stage2-run"; branch: string; commit: string; shared: string; tests: Record<string, string>; vitest: "real" | "stand-in"; startedAt: string; resumedFrom?: string }
+export interface RunInfo { kind: "stage2-run" | "stage3-run"; branch: string; commit: string; shared: string; tests: Record<string, string>; vitest: "real" | "stand-in"; startedAt: string; resumedFrom?: string }
 export interface Deps {
   runFile: (file: string) => FileRun;
   snapshot: (name: string, auditUpTo?: string) => Snapshot | null;
   ledgersLeft: () => number;
   record: (r: Result) => void;
   now: () => number;
+  /** Another test tool's output (Stage 3, Playwright): how to count, and which lines mean "stop". Default: Vitest. */
+  counts?: (output: string) => { passed: number; failed: number; skipped: number };
+  unsafeOutput?: (output: string) => string[];
 }
 
 const NOT_IN_RUN = /^(ki118-|ki120-|ledger-leftovers\.|e2e-baseline\.|assistant\.)/;
@@ -34,18 +37,23 @@ const NOT_IN_RUN = /^(ki118-|ki120-|ledger-leftovers\.|e2e-baseline\.|assistant\
 export const inRun = (file: string) => file.endsWith(".test.ts") && !NOT_IN_RUN.test(file);
 
 const count = (line: string, word: string) => Number(new RegExp(`(\\d+) ${word}`).exec(line)?.[1] ?? 0);
+function vitestCounts(output: string) {
+  const summary = output.split("\n").filter((l) => /^\s+Tests\s/.test(l)).at(-1) ?? "";
+  return { passed: count(summary, "passed"), failed: count(summary, "failed"), skipped: count(summary, "skipped") };
+}
 export function runFiles(files: readonly string[], hashes: Record<string, string>, before: Snapshot, deps: Deps): { results: Result[]; stopped: string | null } {
   const results: Result[] = [];
   for (const file of files) {
     const t0 = deps.now();
     const run = deps.runFile(file);
     const seconds = Math.round((deps.now() - t0) / 1000);
-    const summary = run.output.split("\n").filter((l) => /^\s+Tests\s/.test(l)).at(-1) ?? "";
-    const r: Result = { file, sha256: hashes[file] ?? "", exit: run.exit, passed: count(summary, "passed"), failed: count(summary, "failed"), skipped: count(summary, "skipped"), seconds, ledgersLeft: deps.ledgersLeft(), tables: "NONE", notes: [], outcome: "unsafe" };
+    const counts = (deps.counts ?? vitestCounts)(run.output);
+    const r: Result = { file, sha256: hashes[file] ?? "", exit: run.exit, ...counts, seconds, ledgersLeft: deps.ledgersLeft(), tables: "NONE", notes: [], outcome: "unsafe" };
     const unsafe: string[] = [];
     if (!run.output.includes("target verified")) unsafe.push("the Test target was not verified");
     if (r.ledgersLeft !== 0) unsafe.push(`${r.ledgersLeft} run ledger(s) left: cleanup incomplete`);
     if (/CleanupStopped|\[cleanup [^\]]+\] STOPPED/.test(run.output)) unsafe.push("a cleanup stopped");
+    unsafe.push(...(deps.unsafeOutput?.(run.output) ?? []));
     const after = deps.snapshot(`after-${file.replace(/\.test\.ts$/, "")}`, before.auditLog.maxId);
     if (!after) unsafe.push("the snapshot after the file failed");
     else {
@@ -72,7 +80,7 @@ export function planResume(earlier: { info: RunInfo; results: readonly Result[];
   const problems: string[] = [];
   const a = earlier.info;
   const b = now.info;
-  if (a.kind !== "stage2-run") problems.push("the earlier folder is not a Stage 2 run");
+  if (a.kind !== b.kind) problems.push(`the earlier folder is not a ${b.kind}`);
   if (a.vitest !== "real" && b.vitest === "real") problems.push("the earlier run was a rehearsal");
   if (a.branch !== b.branch) problems.push(`branch ${a.branch} → ${b.branch}`);
   if (a.commit !== b.commit) problems.push(`commit ${a.commit} → ${b.commit}`);
@@ -94,9 +102,9 @@ export function unprovenFirst(files: readonly string[], earlier: readonly Result
   return [...files.filter((f) => !ok.has(f)), ...files.filter((f) => ok.has(f))];
 }
 
-const sha = (s: string) => createHash("sha256").update(s).digest("hex");
-const text = (f: string) => readFileSync(f, "latin1").replace(/\r\n/g, "\n"); // a checkout's line endings are not a change
-function walk(dir: string): string[] {
+export const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+export const text = (f: string) => readFileSync(f, "latin1").replace(/\r\n/g, "\n"); // a checkout's line endings are not a change
+export function walk(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]));
 }
 /** SHA-256 of every test file, and one over everything they share (generated Prisma client: covered by schema + lockfile). */
@@ -114,7 +122,20 @@ export function readRun(dir: string): { info: RunInfo; results: Result[]; before
   return { info: readJson(join(dir, "run.json")), before: readJson(join(dir, "pre.json")), results: readFileSync(join(dir, "results.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Result) };
 }
 
-function main(argv: string[]): number {
+/** What Stage 3 (tests/e2e/stage3-runner.ts, browser tests) does differently; everything else, every safety rule included, is shared. */
+export interface Suite {
+  kind: RunInfo["kind"];
+  inputs: (root: string) => { shared: string; tests: Record<string, string> };
+  order?: (files: string[]) => string[];
+  run?: (file: string, at: { root: string; main: string; out: string; standIn?: string }) => FileRun;
+  ledgersLeft?: (at: { root: string; out: string; standIn?: string }) => number;
+  counts?: Deps["counts"];
+  unsafeOutput?: Deps["unsafeOutput"];
+  /** Said in the report before the first file (what is left out, and why). */
+  notice?: string;
+}
+
+export function main(argv: string[], suite: Suite = { kind: "stage2-run", inputs: hashInputs }): number {
   const opt = (name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
   const resume = opt("--resume");
   const orderBy = opt("--unproven-first");
@@ -137,27 +158,30 @@ function main(argv: string[]): number {
     return { exit: p.status ?? 1, output };
   };
   const deps: Deps = {
-    runFile: (f) => vitest(f, {}, f.replace(/\.test\.ts$/, "")),
+    runFile: (f) => suite.run?.(f, { root, main, out, standIn }) ?? vitest(f, {}, f.replace(/\.test\.ts$/, "")),
+    counts: suite.counts,
+    unsafeOutput: suite.unsafeOutput,
     snapshot: (name, upTo) => {
       const file = join(out, `${name}.json`);
       const r = vitest("e2e-baseline.test.ts", { E2E_BASELINE: "1", E2E_BASELINE_OUT: file, E2E_BASELINE_AUDIT_UPTO: upTo ?? "" }, name);
       return r.exit === 0 && r.output.includes("target verified") && existsSync(file) ? readJson<Snapshot>(file) : null;
     },
-    ledgersLeft: () => (existsSync(ledgers) ? readdirSync(ledgers).filter((f) => f.endsWith(".json")).length : 0),
+    ledgersLeft: () => suite.ledgersLeft?.({ root, out, standIn }) ?? (existsSync(ledgers) ? readdirSync(ledgers).filter((f) => f.endsWith(".json")).length : 0),
     record: (r) => {
       appendFileSync(join(out, "results.jsonl"), `${JSON.stringify(r)}\n`);
       say(`${r.outcome.toUpperCase()}\t${r.file}\t${r.passed} passed, ${r.failed} failed, ${r.skipped} skipped\t${r.seconds}s\tledgers ${r.ledgersLeft}\ttables ${r.tables}${r.reason ? `\t${r.reason}` : ""}`);
     },
     now: Date.now,
   };
-  const inputs = hashInputs(root);
-  const info: RunInfo = { kind: "stage2-run", branch: git("rev-parse", "--abbrev-ref", "HEAD"), commit: git("rev-parse", "HEAD"), ...inputs, vitest: standIn ? "stand-in" : "real", startedAt: new Date().toISOString(), ...(resume ? { resumedFrom: basename(resolve(resume)) } : {}) };
+  const inputs = suite.inputs(root);
+  const info: RunInfo = { kind: suite.kind, branch: git("rev-parse", "--abbrev-ref", "HEAD"), commit: git("rev-parse", "HEAD"), ...inputs, vitest: standIn ? "stand-in" : "real", startedAt: new Date().toISOString(), ...(resume ? { resumedFrom: basename(resolve(resume)) } : {}) };
   writeFileSync(join(out, "run.json"), JSON.stringify(info, null, 1));
   writeFileSync(join(out, "results.jsonl"), "");
   if (deps.ledgersLeft() !== 0) return (say("STOPPED before the first file: run ledgers present"), 3);
   const earlier = resume ? readRun(resolve(resume)) : null;
   const before = deps.snapshot("pre", earlier?.before.auditLog.maxId);
   if (!before) return (say("STOPPED before the first file: the first snapshot failed or the target was not verified"), 4);
+  if (suite.notice) say(suite.notice);
   let files = unprovenFirst(Object.keys(inputs.tests), orderBy ? readRun(resolve(orderBy)).results : []);
   let carried: Result[] = [];
   if (earlier) {
@@ -167,9 +191,10 @@ function main(argv: string[]): number {
     ({ carried, toRun: files } = plan);
     carried.forEach((r) => (appendFileSync(join(out, "results.jsonl"), `${JSON.stringify(r)}\n`), say(`CARRIED\t${r.file}\t${r.passed} passed\tfrom ${info.resumedFrom}`)));
   }
+  if (suite.order) files = suite.order(files);
   say(`${files.length} file(s) to run, ${carried.length} carried over`);
   const { results, stopped } = runFiles(files, inputs.tests, before, deps);
-  const changed = hashInputs(root);
+  const changed = suite.inputs(root);
   const moved = changed.shared !== inputs.shared || JSON.stringify(changed.tests) !== JSON.stringify(inputs.tests);
   const n = (o: Result["outcome"]) => results.filter((r) => r.outcome === o).length;
   say(`run ${results.length}: ${n("passed")} passed, ${n("failed")} failed, ${n("unsafe")} unsafe; carried ${carried.length}; not run ${files.length - results.length}`);

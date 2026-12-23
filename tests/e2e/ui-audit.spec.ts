@@ -4,6 +4,7 @@ import { expect, test, type Browser, type BrowserContextOptions, type Page } fro
 import AxeBuilder from "@axe-core/playwright";
 import { E2E_CLIENT_IPS } from "./e2e-clients";
 import { connectVerified, e2eEnv } from "./global-setup";
+import { auditUrl, discover, ERP_IDS, PORTAL_IDS, type AuditRecord } from "./ui-audit-routes";
 
 /**
  * KI-031 — automated browser UI audit (owner decision D1, 2026-12-06). Opens EVERY ERP and portal page (discovered
@@ -39,72 +40,15 @@ const statSyncSafe = (path: string) => {
   }
 };
 
-/** Every page.tsx under src/app/<area>, as a route pattern ("(group)" segments dropped). */
-function discover(area: "erp" | "portal"): string[] {
-  const out: string[] = [];
-  const walk = (dir: string, segs: string[]) => {
-    for (const name of readdirSync(dir)) {
-      const full = join(dir, name);
-      if (statSync(full).isDirectory()) walk(full, /^\(.*\)$/.test(name) ? segs : [...segs, name]);
-      else if (name === "page.tsx") out.push("/" + segs.join("/"));
-    }
-  };
-  walk(join(APP, area), [area]);
-  return out.sort();
-}
-
-/** Read-only lookups of an existing record for each dynamic page (Test holds synthetic data only). */
-const ERP_IDS: Record<string, string> = {
-  "/erp/academic/exams/[id]": `SELECT id FROM examination ORDER BY id LIMIT 1`,
-  "/erp/academic/exams/[id]/results": `SELECT id FROM examination ORDER BY id LIMIT 1`,
-  "/erp/admissions/[id]": `SELECT id FROM admission_application ORDER BY id LIMIT 1`,
-  "/erp/admissions/[id]/edit": `SELECT id FROM admission_application ORDER BY id LIMIT 1`,
-  "/erp/fees/collect/[studentId]": `SELECT student_id AS id FROM fee_invoice ORDER BY id LIMIT 1`,
-  "/erp/fees/receipts/[id]": `SELECT id FROM fee_payment ORDER BY id LIMIT 1`,
-  "/erp/fees/students/[id]": `SELECT student_id AS id FROM fee_invoice ORDER BY id LIMIT 1`,
-  "/erp/hr/employees/[id]": `SELECT id FROM employee WHERE deleted_at IS NULL ORDER BY id LIMIT 1`,
-  "/erp/hr/employees/[id]/edit": `SELECT id FROM employee WHERE deleted_at IS NULL ORDER BY id LIMIT 1`,
-  "/erp/hr/employees/[id]/status": `SELECT id FROM employee WHERE deleted_at IS NULL ORDER BY id LIMIT 1`,
-  "/erp/notices/[id]": `SELECT id FROM notice ORDER BY id LIMIT 1`,
-  "/erp/notices/manage/[id]": `SELECT id FROM notice ORDER BY id LIMIT 1`,
-  "/erp/notices/manage/[id]/edit": `SELECT id FROM notice ORDER BY id LIMIT 1`,
-  "/erp/payroll/runs/[id]": `SELECT id FROM payroll_run ORDER BY id LIMIT 1`,
-  "/erp/payroll/salaries/[employeeId]": `SELECT employee_id AS id FROM employee_salary ORDER BY id LIMIT 1`,
-  "/erp/payroll/slips/[id]": `SELECT id FROM payroll_slip ORDER BY id LIMIT 1`,
-  "/erp/roles/[id]": `SELECT id FROM role WHERE key = 'SCHOOL_ADMIN'`,
-  "/erp/staff-attendance/staff/[id]": `SELECT id FROM employee WHERE deleted_at IS NULL ORDER BY id LIMIT 1`,
-  "/erp/students/[id]": `SELECT id FROM student WHERE deleted_at IS NULL ORDER BY id LIMIT 1`,
-  "/erp/students/[id]/edit": `SELECT id FROM student WHERE deleted_at IS NULL ORDER BY id LIMIT 1`,
-  "/erp/students/[id]/guardians": `SELECT id FROM student WHERE deleted_at IS NULL ORDER BY id LIMIT 1`,
-  "/erp/students/[id]/status": `SELECT id FROM student WHERE deleted_at IS NULL ORDER BY id LIMIT 1`,
-  "/erp/students/registration/[sectionId]": `SELECT id FROM section ORDER BY id LIMIT 1`,
-  // Not a dynamic segment, but the page needs ?es=<exam subject>&section=<section of that class> (returned as a query string).
-  "/erp/academic/marks/sheet": `SELECT 'es=' || es.id || '&section=' || s.id AS id FROM exam_subject es JOIN class_subject cs ON cs.id = es.class_subject_id
-     JOIN section s ON s.class_id = cs.class_id AND s.academic_session_id = es.academic_session_id ORDER BY es.id, s.id LIMIT 1`,
-  // Phase 7A-M6: the e2e transport fixture (portal-fixture enrollFixtureChild) — fixture rows only (M6 review L-3).
-  "/erp/transport/vehicles/[id]": `SELECT id FROM transport_vehicle WHERE id ~ '^e2e[0-9a-f]{20}$' AND label LIKE 'E2E Audit Bus %' AND deleted_at IS NULL ORDER BY id LIMIT 1`,
-  "/erp/transport/vehicles/[id]/edit": `SELECT id FROM transport_vehicle WHERE id ~ '^e2e[0-9a-f]{20}$' AND label LIKE 'E2E Audit Bus %' AND deleted_at IS NULL ORDER BY id LIMIT 1`,
-  "/erp/transport/crew/[id]": `SELECT id FROM transport_crew WHERE id ~ '^e2e[0-9a-f]{20}$' AND external_name LIKE 'E2E Audit Attendant %' ORDER BY id LIMIT 1`,
-  "/erp/transport/routes/[id]": `SELECT id FROM transport_route WHERE id ~ '^e2e[0-9a-f]{20}$' AND name LIKE 'E2E Audit Route %' ORDER BY id LIMIT 1`,
-  "/erp/transport/routes/[id]/manifest": `SELECT id FROM transport_route WHERE id ~ '^e2e[0-9a-f]{20}$' AND name LIKE 'E2E Audit Route %' ORDER BY id LIMIT 1`,
-  "/erp/users/[id]": `SELECT id FROM "user" WHERE deleted_at IS NULL AND username NOT LIKE 'e2e-%' ORDER BY id LIMIT 1`,
-};
-const PORTAL_IDS: Record<string, string> = {
-  // A notice a parent can open: live (published, started, not expired) and school-wide for a parent audience.
-  "/portal/notices/[id]": `SELECT n.id FROM notice n JOIN academic_session a ON a.id = n.academic_session_id
-     WHERE n.status = 'PUBLISHED' AND n.scope = 'SCHOOL' AND n.audience IN ('FAMILIES','PARENTS','ALL') AND n.publish_at <= now()
-       AND (n.expires_at > now() OR (n.expires_at IS NULL AND a.end_date >= current_date)) ORDER BY n.id LIMIT 1`,
-};
-
 type Creds = { admin: string; password: string; portal: { username: string; ownStudentId: string } };
 const creds = (): Creds => JSON.parse(readFileSync("playwright/.cache/e2e-credentials.json", "utf8"))["ui-audit"];
 
-async function resolveIds(queries: Record<string, string>): Promise<Record<string, string | null>> {
+async function resolveIds(queries: Record<string, string>): Promise<Record<string, AuditRecord | null>> {
   const client = await connectVerified(e2eEnv()); // same Test-only guard as setup / teardown
-  const ids: Record<string, string | null> = {};
+  const ids: Record<string, AuditRecord | null> = {};
   try {
     await client.query("BEGIN READ ONLY");
-    for (const [route, sql] of Object.entries(queries)) ids[route] = (await client.query<{ id: string }>(sql)).rows[0]?.id ?? null;
+    for (const [route, sql] of Object.entries(queries)) ids[route] = (await client.query<{ id: string; id2?: string; query?: string }>(sql)).rows[0] ?? null;
     await client.query("ROLLBACK");
   } finally {
     await client.end();
@@ -248,8 +192,8 @@ test.describe("KI-031 UI audit", () => {
   });
 
   test.describe("ERP pages (Super Admin)", () => {
-    const routes = discover("erp");
-    let ids: Record<string, string | null> = {};
+    const routes = discover(APP, "erp");
+    let ids: Record<string, AuditRecord | null> = {};
     const state = "playwright/.cache/ui-audit-admin.json";
     test.beforeAll(async ({ browser }, info) => {
       if (info.project.name !== "desktop-chrome") return;
@@ -258,15 +202,11 @@ test.describe("KI-031 UI audit", () => {
     });
     for (const route of routes) {
       test(`ERP ${route}`, async ({ browser }) => {
-        let url = route;
-        if (route.includes("[") || route in ERP_IDS) {
-          const id = ids[route];
-          if (!id) {
-            record(route, route, [{ route, url: route, width: 0, check: "id", detail: "no record on Test to open this page with (no lookup, or the table is empty)" }]);
-            expect.soft(id, `no record id for ${route}`).toBeTruthy();
-            return;
-          }
-          url = route.includes("[") ? route.replace(/\[[^\]]+\]/, encodeURIComponent(id)) : `${route}?${id}`;
+        const url = auditUrl(route, route.includes("[") || route in ERP_IDS, ids[route]);
+        if (!url) {
+          record(route, route, [{ route, url: route, width: 0, check: "id", detail: "no record on Test to open this page with (no lookup, or the table is empty)" }]);
+          expect.soft(url, `no record id for ${route}`).toBeTruthy();
+          return;
         }
         await auditPage(browser, route, url, state);
       });
@@ -274,8 +214,8 @@ test.describe("KI-031 UI audit", () => {
   });
 
   test.describe("Portal pages (parent)", () => {
-    const routes = discover("portal");
-    let ids: Record<string, string | null> = {};
+    const routes = discover(APP, "portal");
+    let ids: Record<string, AuditRecord | null> = {};
     const state = "playwright/.cache/ui-audit-parent.json";
     test.beforeAll(async ({ browser }, info) => {
       if (info.project.name !== "desktop-chrome") return;
@@ -284,15 +224,12 @@ test.describe("KI-031 UI audit", () => {
     });
     for (const route of routes) {
       test(`Portal ${route}`, async ({ browser }) => {
-        let url = route.replace("[studentId]", encodeURIComponent(creds().portal.ownStudentId));
-        if (url.includes("[")) {
-          const id = ids[route];
-          if (!id) {
-            record(route, route, [{ route, url: route, width: 0, check: "id", detail: "no record on Test to open this page with" }]);
-            expect.soft(id, `no record id for ${route}`).toBeTruthy();
-            return;
-          }
-          url = url.replace(/\[[^\]]+\]/, encodeURIComponent(id));
+        const own = route.replace("[studentId]", encodeURIComponent(creds().portal.ownStudentId));
+        const url = auditUrl(own, own.includes("["), ids[route]);
+        if (!url) {
+          record(route, route, [{ route, url: route, width: 0, check: "id", detail: "no record on Test to open this page with" }]);
+          expect.soft(url, `no record id for ${route}`).toBeTruthy();
+          return;
         }
         await auditPage(browser, route, url, state);
       });

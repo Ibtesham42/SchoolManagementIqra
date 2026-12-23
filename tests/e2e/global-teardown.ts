@@ -1,5 +1,6 @@
 import { rmSync } from "node:fs";
 import { connectVerified, e2eEnv } from "./global-setup";
+import { SAVED_SESSIONS } from "./launcher-env";
 import { restorePhase7Settings } from "./phase7-fixture";
 import { cleanupRun, countOtherRunsLeftovers, countRunLeftovers } from "./run-cleanup";
 import { E2E_ACTOR_LABEL } from "./run-fixtures";
@@ -26,6 +27,7 @@ export default async function globalTeardown() {
     const { ledger } = read;
     const client = await connectVerified(env);
     try {
+      let settingsError: unknown = null;
       // Settings phase7.spec switched, if its afterAll did not run (compare-and-set update; own transaction).
       try {
         await client.query("BEGIN");
@@ -33,6 +35,7 @@ export default async function globalTeardown() {
         await client.query("COMMIT");
       } catch (e) {
         await client.query("ROLLBACK").catch(() => undefined);
+        settingsError = e;
         console.error("[e2e] phase 7 settings not restored:", e instanceof Error ? e.message : "unknown");
       }
       const removed = await cleanupRun(client, ledger, { sessionSecret: env.SESSION_SECRET, actorLabel: E2E_ACTOR_LABEL });
@@ -44,6 +47,7 @@ export default async function globalTeardown() {
       const total = Object.values(left).reduce((a, n) => a + n, 0);
       if (total > 0) throw new Error(`[e2e] run ${ledger.runId} cleanup left ${total} row(s): ${JSON.stringify(left)} — ledger kept for review`);
       removeLedger();
+      if (settingsError) throw settingsError; // KI-140: the rows are gone, but switched school settings must fail the run
     } finally {
       await client.end();
     }
@@ -54,7 +58,7 @@ export default async function globalTeardown() {
 
 /** M6 review L-2: local credentials and saved sessions are removed on every exit path (also when the cleanup throws). */
 function removeLocalSecrets(): void {
-  for (const f of ["e2e-credentials.json", "transport-admin.json", "marks-admin.json", "ui-audit-admin.json", "ui-audit-parent.json", "phase7-admin.json", "phase7-checker.json", "website-admin.json"]) {
+  for (const f of ["e2e-credentials.json", ...SAVED_SESSIONS]) {
     try {
       rmSync(`playwright/.cache/${f}`, { force: true });
     } catch {

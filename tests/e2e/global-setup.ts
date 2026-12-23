@@ -4,6 +4,7 @@ import { parse } from "dotenv";
 import pg from "pg";
 import { hashPassword } from "../../src/lib/auth/password";
 import { assertRunIdentity, E2E_TARGET, E2E_TEST_TARGET, IDENTITY_SQL, resolveRunTarget } from "../../src/lib/db-target-guard";
+import { SAVED_SESSIONS } from "./launcher-env";
 import { restorePhase7Settings } from "./phase7-fixture";
 import { countOtherRunsLeftovers } from "./run-cleanup";
 import { createRunFixtures, E2E_ACTOR_LABEL, PROJECTS } from "./run-fixtures";
@@ -67,7 +68,7 @@ export default async function globalSetup() {
   }
   const client = await connectVerified(env);
   rmSync("ui-audit/findings", { recursive: true, force: true }); // ui-audit.spec: this run's findings only
-  for (const f of ["ui-audit-admin.json", "ui-audit-parent.json", "transport-admin.json", "marks-admin.json", "phase7-admin.json", "phase7-checker.json", "website-admin.json"]) rmSync(`playwright/.cache/${f}`, { force: true }); // stale sessions
+  for (const f of SAVED_SESSIONS) rmSync(`playwright/.cache/${f}`, { force: true }); // stale sessions
   const password = `E2e-${randomBytes(9).toString("base64url")}`;
   const hash = await hashPassword(password); // outside the transaction (Argon2 is slow)
   const ledger = new LedgerBuilder();

@@ -15,6 +15,7 @@
  *   6. Playwright runs with E2E_TEST_BRANCH_ONLY=1, so global-setup / global-teardown repeat the Test-only check
  *      before they write. They create and remove only `e2e-*` users, `E2E-*` families and the e2e clients'
  *      rate-limit buckets.
+ *      Always off, whatever .env says (KI-140): the daily clean-up job, the seeded-admin sign-in, the degraded suite.
  *   7. All output passes through a redactor: postgres URLs and every secret-looking .env value become [redacted].
  *
  * Exit codes: 0 all passed · 1 tests failed · 2 refused (target / shell / Test not ready) · 3 build failed ·
@@ -35,6 +36,7 @@ import { isAbsolute, join } from "node:path";
 import { parse } from "dotenv";
 import pg from "pg";
 import { assertRunIdentity, E2E_TEST_TARGET, IDENTITY_SQL, resolveRunTarget, SHELL_OVERRIDE_VARS, TargetGuardError } from "../src/lib/db-target-guard";
+import { playwrightEnv, TEARDOWN_KEYS } from "../tests/e2e/launcher-env";
 
 const ROOT = process.cwd();
 /** `--env-from <dir>`: where .env is read (default: ROOT). Taken out of the Playwright arguments. */
@@ -59,10 +61,14 @@ const SHELL_FORBIDDEN = [
   ...SHELL_OVERRIDE_VARS,
   "E2E_DATABASE_URL", "E2E_BASE_URL", "E2E_TARGET_BRANCH_ID", "E2E_TARGET_ENDPOINT_ID", "E2E_TEST_BRANCH_ONLY", "E2E_TEST_TIMEOUT_MS", "E2E_DEGRADED_BASE_URL",
   "TEST_TARGET_BRANCH_ID", "TEST_TARGET_ENDPOINT_ID", "SEED_TARGET_BRANCH_ID", "SEED_TARGET_ENDPOINT_ID", "FORBIDDEN_BRANCH_IDS", "FORBIDDEN_ENDPOINT_IDS", "SESSION_SECRET",
+  // KI-140: never on here (launcher-env.ts forces them off; asking for them in the shell is refused outright).
+  "E2E_RUN_DAILY_ALERTS", "E2E_SEED_ADMIN_USERNAME", "E2E_SEED_ADMIN_PASSWORD", "E2E_CRON_SECRET",
 ];
 const CREDENTIALS_FILE = join(ROOT, "playwright", ".cache", "e2e-credentials.json");
 /** Temporary private-storage folder of this run (removed on every exit path, including Ctrl+C — review L4). */
 let storageDirOfRun: string | null = null;
+/** Set while Playwright runs: an interruption then still runs the teardown (KI-140). */
+let playwrightOn: { testUrl: string; fileEnv: Record<string, string> } | null = null;
 
 class Stop extends Error {
   constructor(message: string, readonly code: number) {
@@ -131,7 +137,9 @@ function removeRunFiles() {
  * Review L4: Playwright was killed (time limit), so its global-teardown never ran. Run the same teardown here — it
  * repeats the Test-only target check (E2E_TEST_BRANCH_ONLY) before deleting the e2e accounts and families.
  */
-async function teardownAfterKill(testUrl: string) {
+async function teardownAfterKill(testUrl: string, fileEnv: Record<string, string>) {
+  // With --env-from there is no ./.env for the teardown to read the target allow-list from: hand it over (KI-140).
+  for (const k of TEARDOWN_KEYS) if (fileEnv[k]) process.env[k] = fileEnv[k];
   process.env.E2E_DATABASE_URL = testUrl;
   process.env.E2E_TEST_BRANCH_ONLY = "1";
   // The teardown runs in this process: its own console output goes through the redactor too (re-check Info).
@@ -142,10 +150,10 @@ async function teardownAfterKill(testUrl: string) {
   try {
     const { default: teardown } = await import("../tests/e2e/global-teardown");
     await teardown();
-    log("e2e accounts and families removed (teardown after the time limit).");
+    log("this run's e2e rows removed (teardown by the launcher).");
   } catch (e) {
     rmSync(CREDENTIALS_FILE, { force: true });
-    log(`teardown after the time limit failed (${e instanceof Error ? redactAll(e.message) : "unknown"}) — e2e-* accounts remain on Test until the next run's setup removes them.`);
+    log(`teardown by the launcher FAILED (${e instanceof Error ? redactAll(e.message) : "unknown"}) — this run's rows may remain on Test; its ledger is kept in playwright/.cache for review.`);
   } finally {
     console.log = original.log;
     console.error = original.error;
@@ -320,12 +328,15 @@ async function main(): Promise<number> {
 
     log(`step 4/5 — Playwright on ${PROJECTS.join(", ")} (limit 60 min) …`);
     // --env-from: global-setup reads the allow-list ids and SESSION_SECRET from ./.env — give it the file's values instead.
-    const pwEnv: NodeJS.ProcessEnv = { ...(ENV_FROM === null ? {} : fileEnv), ...process.env, E2E_BASE_URL: BASE, E2E_DATABASE_URL: testUrl, E2E_TEST_BRANCH_ONLY: "1", E2E_TEST_TIMEOUT_MS: "60000", FORCE_COLOR: "1" };
+    const pwEnv = playwrightEnv(ENV_FROM === null ? {} : fileEnv, process.env, { baseUrl: BASE, testUrl });
+    playwrightOn = { testUrl, fileEnv };
     const pw = await runNode("Playwright", [join(ROOT, "node_modules/@playwright/test/cli.js"), "test", ...PROJECTS.map((p) => `--project=${p}`), ...extraArgs], pwEnv, TIMEOUT.playwrightMs, redact);
     if (pw === "timeout") {
-      await teardownAfterKill(testUrl);
+      await teardownAfterKill(testUrl, fileEnv);
+      playwrightOn = null;
       throw new Stop("Playwright took longer than 60 min.", 5);
     }
+    playwrightOn = null;
     return pw === 0 ? 0 : 1;
   } finally {
     log("step 5/5 — stopping the server and removing the temporary storage folder …");
@@ -340,21 +351,30 @@ async function main(): Promise<number> {
   }
 }
 
+/** Ctrl+C: the handler below ends the process once the teardown is done; the normal flow must not exit before it. */
+let interrupted = false;
 process.on("SIGINT", () => {
+  interrupted = true;
   log("interrupted — stopping child processes and removing this run's temporary files.");
   for (const c of children) killTree(c);
   removeRunFiles();
-  rmSync(CREDENTIALS_FILE, { force: true });
-  log("if Playwright had started, e2e-* accounts may remain on Test until the next run's setup removes them.");
-  process.exit(130);
+  const on = playwrightOn;
+  playwrightOn = null; // a second Ctrl+C exits at once
+  void (on ? teardownAfterKill(on.testUrl, on.fileEnv) : Promise.resolve()).finally(() => {
+    rmSync(CREDENTIALS_FILE, { force: true });
+    process.exit(130);
+  });
+  if (!on) process.exit(130);
 });
 
 main()
   .then((code) => {
+    if (interrupted) return;
     log(code === 0 ? "RESULT: all e2e tests passed (Test branch)." : "RESULT: some e2e tests FAILED — see the list above.");
     process.exit(code);
   })
   .catch((e: unknown) => {
+    if (interrupted) return;
     for (const c of children) killTree(c);
     if (e instanceof Stop) {
       log(`STOPPED: ${redactAll(e.message)}`);

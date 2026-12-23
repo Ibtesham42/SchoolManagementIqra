@@ -119,6 +119,7 @@ test.describe("Phase 8D G2 public detail pages", () => {
     } catch (e) {
       await client.query("ROLLBACK").catch(() => undefined);
       console.error("[e2e public-details] cleanup not done:", e instanceof Error ? e.message : "unknown");
+      throw e; // KI-140: rows left on Test must fail the run, not just print a line
     } finally {
       await client.end();
     }

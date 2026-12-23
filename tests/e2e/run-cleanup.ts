@@ -27,6 +27,8 @@ export interface CleanupStep {
   expected: number;
   /** Optional statement run right before the delete (transaction-local maintenance switch). */
   before?: string;
+  /** Optional statement run right after it, in the same transaction. */
+  after?: string;
 }
 
 export class CleanupStopped extends Error {
@@ -113,14 +115,26 @@ export async function planRunCleanup(db: Db, ledger: RunLedger): Promise<{ steps
   const sectionsCms = await ids(db, `SELECT id FROM cms_section WHERE page_id = ANY($1)`, [pages]);
   const files = uniq([...docFiles, ...uploads]);
 
-  const byId = (table: string, values: string[], before?: string): CleanupStep => ({ table, column: "id", values, expected: values.length, before });
+  const byId = (table: string, values: string[], before?: string, after?: string): CleanupStep => ({ table, column: "id", values, expected: values.length, before, after });
   const byKey = async (table: string, column: string, values: string[]): Promise<CleanupStep> => ({ table, column, values, expected: await count(db, table, column, values) });
 
   const steps: CleanupStep[] = [
+    // The UI audit's own records (audit-records-fixture.ts): ledger ids only.
+    byId("assistant_knowledge", L(ledger, "assistant_knowledge")),
+    byId("admission_enquiry", L(ledger, "admission_enquiry")),
+    byId("admission_application", L(ledger, "admission_application")),
+    byId("notice", L(ledger, "notice")),
+    byId("school_event", L(ledger, "school_event")),
+    byId("fee_invoice_item", L(ledger, "fee_invoice_item")),
+    // A receipt can't be deleted by design (trigger). As in the fee integration suites, the trigger is off only for this
+    // exact-id delete, inside the cleanup transaction; a rollback puts it back too.
+    byId("fee_payment", L(ledger, "fee_payment"), `ALTER TABLE "fee_payment" DISABLE TRIGGER "fee_payment_immutable"`, `ALTER TABLE "fee_payment" ENABLE TRIGGER "fee_payment_immutable"`),
+    byId("fee_invoice", L(ledger, "fee_invoice")),
     byId("certificate", certAll.filter((c) => c.duplicate_of_id).map((c) => c.id)),
     byId("certificate", certAll.filter((c) => !c.duplicate_of_id).map((c) => c.id)),
     byId("generated_document", certDocs),
     byId("student_fee_charge", charges, `SELECT set_config('school_erp.allow_library_charge_delete', 'on', true)`),
+    byId("fee_category", L(ledger, "fee_category")),
     byId("library_fine", fines),
     byId("library_loan", loans),
     byId("library_copy", L(ledger, "library_copy")),
@@ -196,6 +210,7 @@ export async function executeRunCleanup(db: Db, steps: CleanupStep[]): Promise<R
     if (!s.values.length || s.expected === 0) continue;
     if (s.before) await db.query(s.before);
     const n = (await db.query(`DELETE FROM "${s.table}" WHERE "${s.column}" = ANY($1)`, [s.values])).rowCount ?? 0;
+    if (s.after) await db.query(s.after);
     if (n !== s.expected) throw new CleanupStopped(`${s.table}: removed ${n}, expected ${s.expected} — rolled back, nothing deleted`);
     removed[s.table] = (removed[s.table] ?? 0) + n;
   }

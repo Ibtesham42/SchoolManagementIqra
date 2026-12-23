@@ -79,6 +79,7 @@ export async function createPortalFixture(
 
 export interface EnrolledChild {
   sessionId: string;
+  classId: string;
   sectionId: string;
   classCode: string;
   routeId: string;
@@ -123,5 +124,5 @@ export async function enrollFixtureChild(client: Db, ledger: LedgerBuilder, chil
   await client.query(`INSERT INTO transport_route (id, academic_session_id, code, name, vehicle_id, attendant_crew_id, updated_at) VALUES ($1, $2, $3, $4, $5, $6, now())`, [routeId, sessionId, `E2E${tag}`, `E2E Audit Route ${tag}`, vehicleId, crewId]);
   await client.query(`INSERT INTO transport_stop (id, route_id, academic_session_id, name, sequence, fare_slab_id, updated_at) VALUES ($1, $2, $3, 'E2E Audit Stop', 1, $4, now())`, [stopId, routeId, sessionId, slabId]);
   await client.query(`INSERT INTO fee_installment (id, academic_session_id, name, name_key, due_on, updated_at) VALUES ($1, $2, $3::text, lower($3::text), DATE '2030-07-10', now())`, [ledger.id("fee_installment"), sessionId, `E2E Audit Installment ${tag}`]);
-  return { sessionId, sectionId, classCode, routeId, stopId };
+  return { sessionId, classId, sectionId, classCode, routeId, stopId };
 }

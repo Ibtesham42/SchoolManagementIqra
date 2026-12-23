@@ -5,6 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cleanupRun, CleanupStopped, countRunLeftovers, executeRunCleanup, planRunCleanup, type Db } from "../e2e/run-cleanup";
 import { createRunFixtures } from "../e2e/run-fixtures";
+import { auditUrl, discover, ERP_IDS, PORTAL_IDS, type AuditRecord } from "../e2e/ui-audit-routes";
 import { isRunId, LedgerBuilder, validateLedger, type RunLedger } from "../e2e/run-ledger";
 
 /**
@@ -55,7 +56,7 @@ beforeAll(async () => {
       return { rows: r.rows, rowCount: /^\s*(DELETE|UPDATE|INSERT)/i.test(sql) ? (r.affectedRows ?? 0) : r.rows.length };
     }) as unknown as Db["query"],
   };
-  for (const key of ["SUPER_ADMIN", "TEACHER", "PARENT", "PRINCIPAL"]) await db.query(`INSERT INTO role (id, key, name, is_system, updated_at) VALUES ($1, $2, $2, true, now())`, [cuid(), key]);
+  for (const key of ["SUPER_ADMIN", "TEACHER", "PARENT", "PRINCIPAL", "SCHOOL_ADMIN"]) await db.query(`INSERT INTO role (id, key, name, is_system, updated_at) VALUES ($1, $2, $2, true, now())`, [cuid(), key]);
 }, 120_000);
 
 afterAll(async () => {
@@ -138,9 +139,9 @@ describe("e2e teardown against a real schema (PGlite, every migration)", () => {
 
     expect(removed.user).toBe(cur.ledger.accounts.length + 1); // + the UI-created user
     expect(removed.role).toBe(1);
-    expect(removed.cms_post).toBe(1);
-    expect(removed.cms_download).toBe(1);
-    expect(removed.stored_file).toBe(1);
+    expect(removed.cms_post).toBe(cur.ledger.rows.cms_post!.length + 1); // the audit fixture's + the journey's
+    expect(removed.cms_download).toBe(cur.ledger.rows.cms_download!.length + 1); // the audit fixture's + the journey's
+    expect(removed.stored_file).toBe(cur.ledger.rows.stored_file!.length + 1); // the audit fixture's + the journey's
     expect(removed.student_import_window).toBe(1);
     expect(await present(cur.ledger)).toBe(0);
     expect(Object.values(await countRunLeftovers(db, cur.ledger)).reduce((a, b) => a + b, 0)).toBe(0);
@@ -160,6 +161,42 @@ describe("e2e teardown against a real schema (PGlite, every migration)", () => {
     const prior = await one<{ h: string }>(`SELECT md5(coalesce(string_agg(a::text, '|' ORDER BY a.id), '')) AS h FROM audit_log a WHERE a.id <= (SELECT max(id) FROM audit_log) - 1`);
     expect(prior.h).toBe(before.h);
     await expect(db.query(`DELETE FROM audit_log WHERE id = (SELECT min(id) FROM audit_log)`)).rejects.toThrow(); // still append-only
+  });
+
+  it("KI-140: every ERP and portal page has a record to open, from this run's fixtures alone", async () => {
+    const run = await newRun();
+    const app = join(ROOT, "src", "app");
+    const missing: string[] = [];
+    for (const [routes, lookups] of [[discover(app, "erp"), ERP_IDS], [discover(app, "portal").map((r) => r.replace("[studentId]", "x")), PORTAL_IDS]] as const) {
+      expect(Object.keys(lookups).filter((r) => !routes.includes(r)), "lookups for pages that no longer exist").toEqual([]);
+      for (const route of routes) {
+        const needs = route.includes("[") || route in lookups;
+        const rec = needs && lookups[route] ? ((await db.query<AuditRecord & Record<string, unknown>>(lookups[route])).rows[0] ?? null) : null;
+        const url = auditUrl(route, needs, rec);
+        if (!url || url.includes("[")) missing.push(route);
+      }
+    }
+    expect(missing).toEqual([]);
+    await cleanupRun(db, run.ledger, { actorLabel: "t" });
+    expect(await present(run.ledger)).toBe(0);
+  });
+
+  it("KI-140: receipts stay undeletable outside the exact-id cleanup, also after one that rolled back", async () => {
+    const run = await newRun();
+    const receipt = run.ledger.rows.fee_payment!;
+    const refused = () => expect(db.query(`DELETE FROM fee_payment WHERE id = ANY($1)`, [receipt])).rejects.toThrow();
+    const { steps } = await planRunCleanup(db, run.ledger);
+    const i = steps.findIndex((s) => s.table === "fee_payment");
+    steps[i] = { ...steps[i]!, expected: 2 };
+    await db.query("BEGIN");
+    await expect(executeRunCleanup(db, steps)).rejects.toThrow(/fee_payment: removed 1, expected 2/);
+    await db.query("ROLLBACK");
+    await refused();
+    const other = await newRun();
+    await cleanupRun(db, other.ledger, { actorLabel: "t" });
+    await refused();
+    await cleanupRun(db, run.ledger, { actorLabel: "t" });
+    expect(await present(run.ledger)).toBe(0);
   });
 
   it("a ledger naming another run's rows is refused before anything is deleted", async () => {
