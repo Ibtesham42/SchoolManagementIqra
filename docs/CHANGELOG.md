@@ -23,6 +23,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### Security
 - Public detail pages (8C-M2): lookups that miss the cache count against an in-process limit per server instance (300 a minute), so a flood of made-up addresses can't use up database compute.
+- CSV imports: updated the CSV reader (`papaparse` 5.7.2) to close a published slow-parsing weakness, and the unused MySQL driver inside the Prisma command-line tool (`mysql2` 3.27.0) (KI-128).
 - Spreadsheet imports: updated the zip library used when reading Excel files (`unzipper` 0.12.5) to close a published file-write weakness (KI-119; the app never used the affected part). Excel template download and upload are now checked end to end by a browser test.
 
 ### Added (Phase 7F — imports, export audit, reports hub; in progress on a feature branch; not released)
