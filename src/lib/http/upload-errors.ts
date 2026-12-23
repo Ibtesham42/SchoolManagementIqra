@@ -1,3 +1,4 @@
+import { DOCUMENT_MAX_LABEL } from "@/lib/storage/upload-limits";
 import {
   AppError,
   ForbiddenError,
@@ -19,7 +20,7 @@ import { isTransactionBusy } from "@/lib/db-errors";
  */
 export const UPLOAD_MESSAGES = {
   ok: "Document uploaded.",
-  too_large: "The file is too large. The limit is 10 MB.",
+  too_large: `The file is too large. The limit is ${DOCUMENT_MAX_LABEL}.`,
   bad_type: "This file type isn't accepted. Use PDF, JPEG or PNG (photos: JPEG or PNG).",
   invalid: "The upload couldn't be accepted. Check the document type and the file, then try again.",
   photo_failed: "The photo couldn't be processed, so it was not saved. Use a clear JPEG or PNG image.",
@@ -84,7 +85,7 @@ export const SCHOOLDOC_UPLOAD_MESSAGES: Record<UploadCode, string> = {
 export const CMS_UPLOAD_MESSAGES: Record<UploadCode, string> = {
   ...UPLOAD_MESSAGES,
   ok: "Saved.",
-  too_large: "The file is too large. The limit is 10 MB.",
+  too_large: `The file is too large. The limit is ${DOCUMENT_MAX_LABEL}.`,
   bad_type: "This file type isn't accepted. Images: JPEG, PNG or WebP. Downloads: PDF.",
   invalid: "The upload couldn't be accepted. Check the fields (photos need a description) and the file, then try again.",
   photo_failed: "The image couldn't be processed, so it was not saved. Use a clear JPEG, PNG or WebP image.",

@@ -1,0 +1,15 @@
+# Never uploaded by a CLI deployment (docs/VERCEL_DEPLOYMENT.md).
+.env
+.env.*
+.claude
+.github
+docs
+tests
+vitest.config.ts
+playwright.config.ts
+playwright
+test-results
+ui-audit
+tmp
+# imports the browser-test helpers, which are not uploaded
+scripts/e2e-test.ts

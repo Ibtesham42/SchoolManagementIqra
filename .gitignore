@@ -38,3 +38,6 @@ Thumbs.db
 
 # KI-031 UI audit output (screenshots of Test pages, findings report)
 /ui-audit/
+
+# Vercel CLI link and pulled settings
+.vercel

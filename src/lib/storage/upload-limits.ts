@@ -19,8 +19,14 @@ export const LOGO_MAX_BYTES = 800 * 1024;
  * Student/admission documents and photo uploads (KI-048): sent to the dedicated upload route, never a
  * server action. 10 MB per file; the route also refuses request bodies over the file limit plus a small
  * multipart envelope BEFORE reading them.
+ *
+ * Vercel refuses request bodies over 4.5 MB before the app sees them, so a Vercel build allows 4 MB (ADR-062).
  */
-export const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
+export const documentMaxMb = (platform: string | undefined) => (platform === "vercel" ? 4 : 10);
+const DOCUMENT_MAX_MB = documentMaxMb(process.env.DEPLOY_PLATFORM);
+export const DOCUMENT_MAX_BYTES = DOCUMENT_MAX_MB * 1024 * 1024;
+/** For messages and hints, e.g. "10 MB". */
+export const DOCUMENT_MAX_LABEL = `${DOCUMENT_MAX_MB} MB`;
 export const UPLOAD_ENVELOPE_BYTES = 64 * 1024;
 export const UPLOAD_REQUEST_MAX_BYTES = DOCUMENT_MAX_BYTES + UPLOAD_ENVELOPE_BYTES;
 /** A processed student photo (600×600 JPEG) is far smaller; this bounds what is stored. */

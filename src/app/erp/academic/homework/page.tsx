@@ -1,3 +1,4 @@
+import { DOCUMENT_MAX_LABEL } from "@/lib/storage/upload-limits";
 import { Paperclip, Trash2 } from "lucide-react";
 import { notFound } from "next/navigation";
 import { requireAuth } from "@/lib/auth/context";
@@ -137,7 +138,7 @@ export default async function HomeworkPage({ searchParams }: { searchParams: Pro
                                 <input type="hidden" name="version" value={String(h.version)} />
                                 <input type="hidden" name="section" value={data.section.id} />
                                 <label htmlFor={`hw-file-${h.id}`} className="text-sm font-medium">
-                                  PDF, JPEG or PNG, up to 10 MB
+                                  PDF, JPEG or PNG, up to {DOCUMENT_MAX_LABEL}
                                 </label>
                                 <input id={`hw-file-${h.id}`} name="file" type="file" required accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" className="min-h-11 rounded-lg border border-input p-2 text-sm" />
                                 <Button type="submit" variant="outline" className="min-h-11 justify-self-start">

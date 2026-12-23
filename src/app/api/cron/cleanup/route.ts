@@ -7,11 +7,11 @@ import { runTransportDailyAlerts } from "@/modules/transport/transport-alerts.se
 export const dynamic = "force-dynamic";
 
 /**
- * POST with `Authorization: Bearer $CRON_SECRET` (daily). Cleanup first, then the daily alert steps (Phase 7A-M3,
+ * POST (or GET, which is what Vercel Cron sends) with `Authorization: Bearer $CRON_SECRET` (daily). Cleanup first, then the daily alert steps (Phase 7A-M3,
  * PHASE_7_PLAN §2.5). An alerts failure is logged by name and reported as a status — it never undoes or hides the
  * cleanup. Returns only counts.
  */
-export async function POST(request: Request) {
+async function run(request: Request) {
   if (!isAuthorizedCron(request.headers.get("authorization"))) {
     return Response.json({ error: { code: "UNAUTHENTICATED", message: "Unauthorized." } }, { status: 401 });
   }
@@ -53,3 +53,5 @@ export async function POST(request: Request) {
   console.info("[cron:alerts]", JSON.stringify(alerts));
   return Response.json({ status: "ok", deleted, alerts });
 }
+
+export { run as GET, run as POST };

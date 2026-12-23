@@ -1,7 +1,7 @@
 import { ValidationError } from "@/lib/errors";
 import type { PermissionKey } from "@/lib/rbac/catalog";
 import { detectFileType, EXTENSION, MIME, type DetectedType } from "./file-types";
-import { DOCUMENT_MAX_BYTES, fileTooLargeMessage, LOGO_MAX_BYTES, PHOTO_STORED_MAX_BYTES } from "./upload-limits";
+import { DOCUMENT_MAX_BYTES, DOCUMENT_MAX_LABEL, fileTooLargeMessage, LOGO_MAX_BYTES, PHOTO_STORED_MAX_BYTES } from "./upload-limits";
 
 /**
  * Upload purposes. Each purpose fixes the allowed content types, the size limit, the visibility,
@@ -77,7 +77,7 @@ export const UPLOAD_RULES = {
     uploadPermission: "student.document.manage",
     readPermission: "student.document.read",
     ownerType: "StudentDocument",
-    description: "Student document (PDF, JPEG or PNG, up to 10 MB)",
+    description: `Student document (PDF, JPEG or PNG, up to ${DOCUMENT_MAX_LABEL})`,
   },
   // Student photo AFTER server-side re-encoding (lib/images/photo.ts): always a 600×600 JPEG without
   // metadata. Readable with student.read (teachers of the student's section later see it on ID cards).
@@ -100,7 +100,7 @@ export const UPLOAD_RULES = {
     uploadPermission: "employee.document.manage",
     readPermission: "employee.personal.read",
     ownerType: "EmployeeDocument",
-    description: "Staff document (PDF, JPEG or PNG, up to 10 MB)",
+    description: `Staff document (PDF, JPEG or PNG, up to ${DOCUMENT_MAX_LABEL})`,
   },
   // Staff photo AFTER server-side re-encoding (600×600 JPEG, no metadata). Directory data (H6): employee.read.
   "employee.photo": {
@@ -122,7 +122,7 @@ export const UPLOAD_RULES = {
     readPermission: "academic.read",
     portalReadPermission: "homework.read",
     ownerType: "Homework",
-    description: "Homework attachment (PDF, JPEG or PNG, up to 10 MB)",
+    description: `Homework attachment (PDF, JPEG or PNG, up to ${DOCUMENT_MAX_LABEL})`,
   },
   // Notice attachment (Phase 6C-M1, P22): one optional PDF / image per Notice (owner = the Notice id), added while the
   // notice is a draft. Staff read it with notice.read and families with notice.read (portal), each only AFTER the
@@ -135,7 +135,7 @@ export const UPLOAD_RULES = {
     readPermission: "notice.read",
     portalReadPermission: "notice.read",
     ownerType: "Notice",
-    description: "Notice attachment (PDF, JPEG or PNG, up to 10 MB)",
+    description: `Notice attachment (PDF, JPEG or PNG, up to ${DOCUMENT_MAX_LABEL})`,
   },
   // Phase 7A-M2 (O7): RC, insurance, fitness, permit, PUC, road tax… (owner = the VehicleDocument row). Uploaded only
   // through the dedicated route; read by transport readers AFTER the transport service's own ALL-scope check.
@@ -146,7 +146,7 @@ export const UPLOAD_RULES = {
     uploadPermission: "transport.manage",
     readPermission: "transport.read",
     ownerType: "VehicleDocument",
-    description: "Vehicle document (PDF, JPEG or PNG, up to 10 MB)",
+    description: `Vehicle document (PDF, JPEG or PNG, up to ${DOCUMENT_MAX_LABEL})`,
   },
   // Phase 7E-M2 (O27): institutional records (affiliation, NOC, safety, insurance, policies; owner = the SchoolDocument
   // row). Uploaded only through the dedicated route; read AFTER the schooldocs service's own check (confidential rows
@@ -158,7 +158,7 @@ export const UPLOAD_RULES = {
     uploadPermission: "schooldoc.manage",
     readPermission: "schooldoc.read",
     ownerType: "SchoolDocument",
-    description: "School document (PDF, JPEG or PNG, up to 10 MB)",
+    description: `School document (PDF, JPEG or PNG, up to ${DOCUMENT_MAX_LABEL})`,
   },
   // Phase 7A-M2 (O8): a driver's licence scan (owner = the TransportCrew row). Personal data: only transport.manage
   // reads it (the licence number itself is masked for everyone else).
@@ -169,7 +169,7 @@ export const UPLOAD_RULES = {
     uploadPermission: "transport.manage",
     readPermission: "transport.manage",
     ownerType: "TransportCrew",
-    description: "Driving licence scan (PDF, JPEG or PNG, up to 10 MB)",
+    description: `Driving licence scan (PDF, JPEG or PNG, up to ${DOCUMENT_MAX_LABEL})`,
   },
   // Phase 8B-M2 (PHASE_8_PLAN §2.3): website images — gallery photos, post covers, page banners. Stored only after
   // processCmsImage re-encoded them (WebP, ≤ 1600 px, no metadata), so the stored bytes are always WebP ≤ 2 MB. PUBLIC,
@@ -190,7 +190,7 @@ export const UPLOAD_RULES = {
     visibility: "PUBLIC",
     uploadPermission: "cms.edit",
     ownerType: "CmsDownload",
-    description: "Website download (PDF, up to 10 MB)",
+    description: `Website download (PDF, up to ${DOCUMENT_MAX_LABEL})`,
   },
 } as const satisfies Record<string, UploadRule>;
 

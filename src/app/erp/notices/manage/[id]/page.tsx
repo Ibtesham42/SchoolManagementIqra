@@ -1,3 +1,4 @@
+import { DOCUMENT_MAX_LABEL } from "@/lib/storage/upload-limits";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Ban, Paperclip, Pencil, Send, Trash2 } from "lucide-react";
@@ -146,7 +147,7 @@ export default async function ManageNoticePage({ params, searchParams }: { param
               <form method="post" encType="multipart/form-data" action={`/api/v1/notices/${encodeURIComponent(n.id)}/attachment`} className="mt-3 grid gap-2">
                 <input type="hidden" name="version" value={String(n.version)} />
                 <label htmlFor="notice-file" className="text-sm font-medium">
-                  PDF, JPEG or PNG, up to 10 MB
+                  PDF, JPEG or PNG, up to {DOCUMENT_MAX_LABEL}
                 </label>
                 <input id="notice-file" name="file" type="file" required accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" className="min-h-11 rounded-lg border border-input p-2 text-sm" />
                 <Button type="submit" variant="outline" className="min-h-11 justify-self-start">

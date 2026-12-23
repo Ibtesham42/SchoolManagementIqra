@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { currentDeployTarget, deploymentProblems } from "@/lib/deploy-target";
 import { parseRotatedKeyName } from "@/lib/verification-code";
 
 /**
@@ -23,7 +24,7 @@ const schema = z.object({
   DOCUMENT_VERIFICATION_KEY: base64Key,
   DOCUMENT_VERIFICATION_KEY_VERSION: z.coerce.number().int().min(1).max(32767).default(1),
 
-  PRIVATE_STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
+  PRIVATE_STORAGE_DRIVER: z.enum(["local", "s3", "vercel-blob"]).default("local"),
   PRIVATE_STORAGE_LOCAL_DIR: z.string().optional(),
   PUBLIC_MEDIA_DRIVER: z.enum(["local", "cloudinary"]).default("local"),
 
@@ -97,6 +98,8 @@ export function getEnv(): Env {
   if (NODE_ENV === "production" && !APP_URL.startsWith("https://") && !isLocal) {
     throw new Error("Invalid environment configuration:\n  - APP_URL: must use https:// in production (session cookies are Secure-only)");
   }
+  const deploy = deploymentProblems(process.env, currentDeployTarget());
+  if (deploy.length) throw new Error(`Invalid environment configuration:\n${deploy.map((p) => `  - ${p}`).join("\n")}\nSee docs/VERCEL_DEPLOYMENT.md`);
   cached = parsed.data;
   return cached;
 }

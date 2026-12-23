@@ -1,3 +1,4 @@
+import { DOCUMENT_MAX_LABEL } from "@/lib/storage/upload-limits";
 import { notFound } from "next/navigation";
 import { Archive, ImageIcon, Trash2, Upload } from "lucide-react";
 import { requireAuth } from "@/lib/auth/context";
@@ -107,7 +108,7 @@ export default async function EditPostPage({ params, searchParams }: { params: P
               <form method="post" encType="multipart/form-data" action={`/api/v1/cms/posts/${encodeURIComponent(p.id)}/cover`} className="grid gap-2">
                 <input type="hidden" name="version" value={String(p.version)} />
                 <label htmlFor="cover-file" className="text-sm font-medium">
-                  JPEG, PNG or WebP, up to 10 MB
+                  JPEG, PNG or WebP, up to {DOCUMENT_MAX_LABEL}
                 </label>
                 <input id="cover-file" name="file" type="file" required accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" className={FILE_INPUT} />
                 <Button type="submit" variant="outline" className="justify-self-start">

@@ -11,8 +11,13 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  // Portable deployment: a self-contained Node server that runs on any host (ADR-016).
-  output: "standalone",
+  // Vercel is the hosting platform (ADR-062). Elsewhere (local, CI) the build stays a self-contained Node server.
+  output: process.env.VERCEL ? undefined : "standalone",
+  // Fixed into the build, for server and browser code alike: start-up rules (lib/deploy-target) and the upload limit.
+  env: {
+    DEPLOY_PLATFORM: process.env.VERCEL ? "vercel" : "",
+    DEPLOY_ENV: process.env.VERCEL ? (process.env.VERCEL_ENV ?? "") : "",
+  },
   poweredByHeader: false,
   // KI-119: exceljs is loaded from node_modules at run time, not bundled — its unzipper 0.12 (security override) has a
   // lazy require("@aws-sdk/client-s3") in an S3 helper the app never calls, which the bundler can't resolve.

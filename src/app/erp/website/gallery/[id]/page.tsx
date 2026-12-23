@@ -1,3 +1,4 @@
+import { DOCUMENT_MAX_LABEL } from "@/lib/storage/upload-limits";
 import { notFound } from "next/navigation";
 import { Archive, ArrowDown, ArrowUp, Trash2, Upload } from "lucide-react";
 import { requireAuth } from "@/lib/auth/context";
@@ -127,7 +128,7 @@ export default async function EditAlbumPage({ params, searchParams }: { params: 
               <input type="hidden" name="version" value={String(al.version)} />
               <h3 className="font-medium">Add a photo</h3>
               <label htmlFor="photo-file" className="text-sm font-medium">
-                JPEG, PNG or WebP, up to 10 MB (resized; location and camera details removed)
+                JPEG, PNG or WebP, up to {DOCUMENT_MAX_LABEL} (resized; location and camera details removed)
               </label>
               <input id="photo-file" name="file" type="file" required accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" className={FILE_INPUT} />
               <TextField id="new-alt" label="Description" name="altText" maxLength={200} required hint="What the photo shows, for example: Class 5 pupils at the science fair." />

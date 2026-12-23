@@ -1,3 +1,4 @@
+import { DOCUMENT_MAX_LABEL } from "@/lib/storage/upload-limits";
 import Link from "next/link";
 import { FileText } from "lucide-react";
 import { requireAuth } from "@/lib/auth/context";
@@ -78,7 +79,7 @@ export default async function WebsiteDownloadsPage({ searchParams }: { searchPar
                 <TextField label="Show until (optional)" name="expiresAt" type="datetime-local" />
               </div>
               <label htmlFor="download-file" className="text-sm font-medium">
-                PDF, up to 10 MB
+                PDF, up to {DOCUMENT_MAX_LABEL}
               </label>
               <input id="download-file" name="file" type="file" required accept=".pdf,application/pdf" className={FILE_INPUT} />
               <Button type="submit" className="justify-self-start">
