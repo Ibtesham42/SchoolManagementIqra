@@ -47,6 +47,8 @@ Mocks are allowed only for external providers (payment gateway, LLM, email). **N
 
 ### E2E on the Test branch — `npm run test:e2e:test` (scripts/e2e-test.ts)
 
+Full regression (owner approval for each start): `npx tsx tests/e2e/stage3-runner.ts <new folder> [--resume <earlier folder>]` runs every spec one at a time through this launcher and compares a read-only database snapshot after each; any unexplained change stops it. The daily clean-up job and the seeded-admin sign-in are always off here (KI-140).
+
 - **From a git worktree** (no `.env` of its own; 7A-M6): `npx tsx scripts/e2e-test.ts --env-from <absolute path of the folder holding .env> [Playwright args]`. The `.env` there is read only; build, server and Playwright stay in the worktree; every target check applies; refused if the worktree has its own `.env`. Playwright `--grep` patterns must not start with `/` (read as a regex literal — the filter then silently matches nothing).
 
 Fail-closed launcher for the DB-backed e2e suite. Order of work, each step only after the previous one passed:

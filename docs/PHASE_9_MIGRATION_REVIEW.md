@@ -25,3 +25,10 @@ DROP TABLE "assistant_chunk", "assistant_knowledge", "assistant_faq", "assistant
 DROP TYPE "AssistantSource", "AssistantStatus", "AssistantAnswerKind";
 DELETE FROM "_prisma_migrations" WHERE "migration_name" = '20261222000000_phase9_assistant';
 ```
+
+## Second review (offline, 2026-12-23)
+- File unchanged: the SHA-256 above still matches. Nothing applied. No blocking finding.
+- **Comment is ahead of the code:** the file says `assistant_message` is "purged by the daily cleanup". The purge exists (`assistant.retention.ts`, 90 days) but nothing calls it until the owner confirms P9-O7. Until then the chat log is kept. This has to be settled before the assistant is switched on in Production; it does not affect applying the tables.
+- **No seed needed:** the admin screens use the existing `chatbot.manage` permission.
+- **Effect on KI-118:** four new tables and one `_prisma_migrations` row, so the Stage 3 baseline must be taken after applying. The `assistant` integration suite can then run.
+- **Order:** the plan above says development, then Test. The browser tests need Test only; development would stay one migration behind until it is approved there.
