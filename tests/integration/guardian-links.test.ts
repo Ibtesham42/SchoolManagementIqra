@@ -58,6 +58,7 @@ describe.skipIf(!enabled)("guardian links and invitations (integration)", () => 
     await m.setSection(principal, id, await appVersion(id), sectionId);
     const { studentId } = await m.approveApplication(principal, { id, version: await appVersion(id), admissionDate: `${year}-06-01`, duplicateOverride: null, guardianLinks: {} });
     const { guardianId } = await m.prisma.studentGuardian.findFirstOrThrow({ where: { studentId }, select: { guardianId: true } });
+    own("guardian", { id: guardianId }); // a merge removes the student link the cleanup would find it by (KI-132)
     return { studentId, guardianId };
   }
 

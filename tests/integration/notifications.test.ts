@@ -172,10 +172,12 @@ describe.skipIf(!enabled)("notifications (integration)", () => {
   }, 120_000);
 
   it("cleanup removes notifications older than 90 days only", async () => {
-    const old = await m.prisma.notification.create({ data: { userId: parent.userId, type: "notice.published", title: "old", body: "old", link: "/portal/inbox", dedupeKey: `old:${run}`, createdAt: new Date(Date.now() - 91 * 86_400_000) } });
-    const fresh = await m.prisma.notification.create({ data: { userId: parent.userId, type: "notice.published", title: "new", body: "new", link: "/portal/inbox", dedupeKey: `new:${run}` } });
-    const r = await m.runCleanup();
-    expect(r.notifications).toBeGreaterThanOrEqual(1);
+    // Whole-database job: a clock in 2001 limits it to this test's own rows (KI-135).
+    const clock = Date.UTC(2001, 5, 1);
+    const old = await m.prisma.notification.create({ data: { userId: parent.userId, type: "notice.published", title: "old", body: "old", link: "/portal/inbox", dedupeKey: `old:${run}`, createdAt: new Date(clock - 91 * 86_400_000) } });
+    const fresh = await m.prisma.notification.create({ data: { userId: parent.userId, type: "notice.published", title: "new", body: "new", link: "/portal/inbox", dedupeKey: `new:${run}`, createdAt: new Date(clock - 89 * 86_400_000) } });
+    const r = await m.runCleanup(new Date(clock));
+    expect(r).toEqual({ sessions: 0, rateLimitBuckets: 0, resetTokens: 0, usageCounters: 0, notifications: 1 });
     expect(await m.prisma.notification.count({ where: { id: old.id } })).toBe(0);
     expect(await m.prisma.notification.count({ where: { id: fresh.id } })).toBe(1);
   });

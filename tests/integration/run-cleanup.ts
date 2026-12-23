@@ -276,8 +276,12 @@ export async function protectedCleanup(db: SqlRunner, ledger: RunLedger, steps: 
     const remaining: Record<string, number> = {};
     for (const [table, ids] of Object.entries(ledger.snapshot().rows)) {
       const covered = new Set(steps.filter((s) => s.table === table).flatMap((s) => [...s.ids]));
-      const missing = ids.filter((id) => !covered.has(id)).length;
-      if (missing) remaining[table] = missing;
+      const unplanned = ids.filter((id) => !covered.has(id));
+      if (!unplanned.length) continue;
+      // A row the suite deleted itself during a test is not left behind (KI-133): ask the database, by exact id.
+      const [live] = await db.rows<{ n: number }>(Prisma.sql`SELECT count(*)::int AS n FROM ${ident(table)} WHERE "id" = ANY(${unplanned}::text[])`);
+      const n = live ? Number(live.n) : unplanned.length;
+      if (n) remaining[table] = n;
     }
     ledger.finish({ remaining });
     if (Object.keys(remaining).length) process.stdout.write(`[cleanup ${ledger.run}] recorded but not removed (kept for review): ${JSON.stringify(remaining)}\n`);

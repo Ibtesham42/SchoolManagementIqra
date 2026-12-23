@@ -161,6 +161,47 @@ describe("integration cleanup: foreign-key closure over the run ledger", () => {
     expect(existsSync(ledger.file)).toBe(false); // complete → ledger removed
   });
 
+  it("a guardian merged away in the run (no student link left) is removed only when the ledger recorded it (KI-132)", async () => {
+    const run = newRun();
+    const ledger = await RunLedger.begin(db, run, "unit", dir);
+    const s = ledger.record("academic_session", await session(`${run} s`, 1981))[0]!;
+    const st = ledger.record("student", await student(s, `${run}-S`))[0]!;
+    const kept = await guardian();
+    const merged = await guardian();
+    const unrecorded = await guardian(); // what the suite left behind before the fix
+    const old = await guardian(LONG_AGO);
+    await q(`INSERT INTO student_guardian (student_id, guardian_id, relation) VALUES ($1, $2, 'MOTHER')`, [st, kept]);
+    await q(`UPDATE guardian SET deleted_at = now() WHERE id = ANY($1)`, [[merged, unrecorded]]);
+    ledger.record("guardian", kept, merged);
+
+    const plan = await ledgerClosureSteps(db, ledger);
+    expect(plan.planned).toMatchObject({ guardian: 2 });
+    await protectedCleanup(db, ledger, plan.steps);
+    expect(await exists("guardian", kept)).toBe(false);
+    expect(await exists("guardian", merged)).toBe(false);
+    expect(await exists("guardian", unrecorded)).toBe(true); // never guessed at: only exact recorded or linked ids go
+    expect(await exists("guardian", old)).toBe(true);
+    await q(`DELETE FROM guardian WHERE id = ANY($1)`, [[unrecorded, old]]);
+  });
+
+  it("a recorded row the suite deleted itself is not reported as left; one still there and not planned is (KI-133)", async () => {
+    const run = newRun();
+    const own = await RunLedger.begin(db, run, "unit", dir);
+    const gone = own.record("guardian", await guardian())[0]!;
+    const kept = own.record("guardian", await guardian())[0]!;
+    await q(`DELETE FROM guardian WHERE id = $1`, [gone]);
+    await protectedCleanup(db, own, (await ledgerClosureSteps(db, own)).steps);
+    expect(await exists("guardian", kept)).toBe(false);
+    expect(existsSync(own.file)).toBe(false); // complete: nothing to review
+
+    const other = await RunLedger.begin(db, newRun(), "unit", dir);
+    const stays = other.record("guardian", await guardian())[0]!;
+    await protectedCleanup(db, other, []); // a plan that misses a live row
+    expect(JSON.parse(readFileSync(other.file, "utf8"))).toMatchObject({ status: "incomplete", remaining: { guardian: 1 } });
+    await q(`DELETE FROM guardian WHERE id = $1`, [stays]);
+    rmSync(other.file);
+  });
+
   it("upward only for files and guardians: a guardian and a generated document's file created in the run are removed; older ones stay", async () => {
     const run = newRun();
     const ledger = await RunLedger.begin(db, run, "unit-closure", dir);

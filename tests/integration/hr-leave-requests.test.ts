@@ -477,7 +477,7 @@ describe.skipIf(!enabled)("HR leave requests (integration)", () => {
           req({
             leaveTypeId: unpaidId,
             fromDate: monday(9, 3, i),
-            toDate: monday(9, 3, i + 1),
+            toDate: monday(9, 3, i + 2), // Mon–Wed, Tue–Thu, Wed–Fri: all share Wednesday (KI-131)
           }),
         ),
       ),

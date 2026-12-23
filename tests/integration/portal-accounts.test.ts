@@ -69,6 +69,7 @@ describe.skipIf(!enabled)("parent portal accounts (integration)", () => {
     await m.setSection(principal, id, await appVersion(id), sectionId);
     const { studentId } = await m.approveApplication(principal, { id, version: await appVersion(id), admissionDate: `${year}-06-01`, duplicateOverride: null, guardianLinks: {} });
     const { guardianId } = await m.prisma.studentGuardian.findFirstOrThrow({ where: { studentId }, select: { guardianId: true } });
+    own("guardian", { id: guardianId }); // by id: a guardian whose link a test removes can't be found through the student (KI-137)
     return { studentId, guardianId, dob, phone: guardianPhone };
   }
   const plain = (code: string) => code.replace(/-/g, "");
@@ -172,7 +173,7 @@ describe.skipIf(!enabled)("parent portal accounts (integration)", () => {
     expect(again.slips.map((s) => s.username)).toEqual([sharedPhone]); // the activated account is untouched
     // Either sibling's date of birth proves the shared account.
     await activate(sharedPhone, again.slips[0].code, s2.dob);
-  });
+  }, 180_000); // three full admissions over the remote link (KI-138)
 
   it("a taken username is refused without saying whose; the office then chooses one", async () => {
     const kid = await admit("Gita", sectionA);

@@ -21,8 +21,12 @@ export const LEDGER_DIR = "playwright/.cache/integration-ledgers";
 const RUN_RE = /^[a-z]{1,6}[0-9a-z]{6,14}$/;
 const SUITE_RE = /^[a-z0-9-]{1,60}$/;
 const TABLE_RE = /^[a-z][a-z0-9_]*$/;
-/** App ids (cuid2, 24 chars) and fixture ids are lowercase alphanumerics; anything else is refused. */
+/** App ids (cuid2, 24 chars) and fixture ids are lowercase alphanumerics. */
 const ID_RE = /^[a-z0-9]{8,40}$/;
+/** Standard UUID as `randomUUID()` writes it (lowercase, 8-4-4-4-12, RFC 9562 version and variant): fee invoices (KI-130). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+/** An id the ledger accepts; anything else is refused. Shape only: ownership is proven separately, row by row. */
+export const isLedgerId = (id: unknown): id is string => typeof id === "string" && (ID_RE.test(id) || UUID_RE.test(id));
 
 /**
  * The calls the cleanup needs. Prisma in the suites; PGlite in the offline unit tests. `transaction` (optional) runs
@@ -108,7 +112,7 @@ export class RunLedger {
     const added: string[] = [];
     for (const id of ids) {
       if (id === null || id === undefined) continue;
-      if (typeof id !== "string" || !ID_RE.test(id)) throw new Error(`run-ledger: refusing a malformed id for ${table}`);
+      if (!isLedgerId(id)) throw new Error(`run-ledger: refusing a malformed id for ${table}`);
       if (!list.includes(id)) {
         list.push(id);
         added.push(id);
@@ -143,7 +147,42 @@ export class RunLedger {
     if (!this.file) return; // review ledger: memory only
     mkdirSync(this.file.slice(0, Math.max(this.file.lastIndexOf("/"), this.file.lastIndexOf("\\"))), { recursive: true });
     writeFileSync(`${this.file}.tmp`, JSON.stringify({ ...this.snapshot(), ...extra }), { encoding: "utf8" });
-    renameSync(`${this.file}.tmp`, this.file);
+    renameWithRetry(`${this.file}.tmp`, this.file);
+  }
+}
+
+/** Windows sharing violations: another process (antivirus, indexer) briefly holds the file (KI-129). */
+const FILE_BUSY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+/** Waits before the 2nd … 6th attempt: 5 retries, 775 ms at most in total. */
+export const RENAME_RETRY_DELAYS_MS: readonly number[] = [25, 50, 100, 200, 400];
+
+export interface RenameDeps {
+  rename: (from: string, to: string) => void;
+  sleep: (ms: number) => void;
+  platform: string;
+}
+const renameDeps: RenameDeps = {
+  rename: renameSync,
+  // The ledger is written synchronously (an id must be on disk before the suite goes on), so the wait is too.
+  sleep: (ms) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+  platform: process.platform,
+};
+
+/**
+ * Renames a ledger file, retrying ONLY a Windows file-busy error, a bounded number of times. Any other error, any error
+ * on another platform, and a file still busy after the last attempt are thrown unchanged, so the suite still stops.
+ */
+export function renameWithRetry(from: string, to: string, deps: RenameDeps = renameDeps): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      deps.rename(from, to);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException | null)?.code;
+      const busy = deps.platform === "win32" && code !== undefined && FILE_BUSY_CODES.has(code);
+      if (!busy || attempt >= RENAME_RETRY_DELAYS_MS.length) throw e;
+      deps.sleep(RENAME_RETRY_DELAYS_MS[attempt]);
+    }
   }
 }
 
@@ -158,7 +197,7 @@ export function validateLedgerFile(value: unknown): { ledger: LedgerFile } | { e
   if (!v.rows || typeof v.rows !== "object" || Array.isArray(v.rows)) return { error: "rows missing" };
   for (const [table, ids] of Object.entries(v.rows)) {
     if (!TABLE_RE.test(table)) return { error: `bad table name: ${table}` };
-    if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || !ID_RE.test(id))) return { error: `bad ids for ${table}` };
+    if (!Array.isArray(ids) || ids.some((id) => !isLedgerId(id))) return { error: `bad ids for ${table}` };
   }
   return { ledger: v as LedgerFile };
 }

@@ -102,8 +102,11 @@ describe.skipIf(!enabled)("portal attendance (integration)", () => {
   });
 
   it("a month outside the session or junk falls back into the session; the default is today's month (clamped)", async () => {
-    const r = (await m.getPortalAttendanceMonth(parent, { studentId, month: "1999-01" }, { today: `${year}-10-15`, leaverAccessDays: 180 }))!;
-    expect(r.month).toBe(`${year}-04`);
+    // Relative to the fixture year, which is random (KI-139): before the session → its first month, after it → its last.
+    const at = async (month: string) => (await m.getPortalAttendanceMonth(parent, { studentId, month }, { today: `${year}-10-15`, leaverAccessDays: 180 }))!.month;
+    expect(await at(`${year}-03`)).toBe(`${year}-04`);
+    expect(await at(`${year + 1}-04`)).toBe(`${year + 1}-03`);
+    expect(await at("junk")).toBe(`${year}-10`);
     const def = (await m.getPortalAttendanceMonth(parent, { studentId }, { today: `${year}-10-15`, leaverAccessDays: 180 }))!;
     expect(def.month).toBe(`${year}-10`);
     expect(def.nextMonth).toBeNull(); // no browsing into the future

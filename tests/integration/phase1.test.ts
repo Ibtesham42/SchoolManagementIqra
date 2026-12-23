@@ -221,14 +221,16 @@ describe.skipIf(!enabled)("Phase 1 — database integration", () => {
   });
 
   it("usage guard stops at the cap and never calls past it", async () => {
-    process.env.USAGE_CAP_MEDIA_UPLOADS = "2";
-    await prisma.usageCounter.deleteMany({ where: { metric: "media.uploads" } });
+    // The counter is shared, so nothing is deleted (KI-136): the cap sits two above whatever today's row already holds.
+    const today = async () => (await prisma.usageCounter.findFirst({ where: { metric: "media.uploads" }, orderBy: { day: "desc" } }));
+    const latest = await today();
+    const used = latest && latest.day.toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10) ? latest.count : 0;
+    process.env.USAGE_CAP_MEDIA_UPLOADS = String(used + 2);
     await consume("media.uploads");
     const second = await consume("media.uploads");
     expect(second.level).toBe("exhausted");
     await expect(consume("media.uploads")).rejects.toBeInstanceOf(QuotaExceededError);
-    const row = await prisma.usageCounter.findFirst({ where: { metric: "media.uploads" } });
-    expect(row?.count).toBe(2);
+    expect((await today())?.count).toBe(used + 2);
     delete process.env.USAGE_CAP_MEDIA_UPLOADS;
   });
 });

@@ -36,6 +36,7 @@ const FORBIDDEN: [RegExp, string][] = [
   [/\b(?:some|every|none|is|isNot)\s*:/, "relation filter"],
   [/\bacademicSessionId\b|\bacademic_session_id\b/, "session-wide criterion"],
   [/\b(?:month|date|onDate|fromDate|toDate)\s*:/, "date / month criterion"],
+  [/\bmetric\s*:/, "shared usage counter (KI-136)"],
   [/\bLIKE\b|\bILIKE\b|\bSIMILAR TO\b|~\*?\s*'/i, "SQL pattern"],
   [/>=|<=|\bBETWEEN\b/i, "SQL range"],
 ];
@@ -120,5 +121,67 @@ describe("integration cleanup guard (exact-id deletes only)", () => {
     expect(deleteProblems("Prisma.sql`DELETE FROM ${t} WHERE ${c} = ANY(${list}::text[]) RETURNING ${c} AS p`")).toEqual([]);
     expect(deleteProblems("Prisma.sql`DELETE FROM ${t} WHERE (${c1}, ${c2}) IN (SELECT * FROM unnest(${a}::text[], ${b}::text[]))`")).toEqual([]);
     expect(deleteProblems("Prisma.sql`DELETE FROM user_role WHERE role_id IN (SELECT id FROM role)`")).toEqual(["line 1: SQL delete not by exact ids"]);
+  });
+});
+
+describe("whole-database housekeeping jobs (KI-135)", () => {
+  /** The job must get this test's own fixed clock in 2001, far before any stored row: `runCleanup(new Date(clock))`. */
+  const problems = (src: string): string[] => {
+    const out: string[] = [];
+    const calls = src.match(/\brunCleanup\([^)]*\)*/g) ?? [];
+    const clocks = src.match(/const clock = [^;]+;/g) ?? [];
+    if (calls.some((c) => c !== "runCleanup(new Date(clock))")) out.push("runCleanup without the fixed clock");
+    if (calls.length && (clocks.length !== 1 || !/^const clock = Date\.UTC\(2001, \d+, \d+\);$/.test(clocks[0]!))) out.push("the clock is not a fixed date in 2001");
+    if (/\b(?:deleteExpiredSessions|purgeExpiredBuckets)\(|cron\/cleanup/.test(src)) out.push("a purge that can't be limited to this run");
+    return out;
+  };
+
+  it("no integration suite runs them with the real clock", () => {
+    const files = readdirSync(DIR).filter((f) => f.endsWith(".ts"));
+    expect(files.flatMap((f) => problems(readFileSync(join(DIR, f), "utf8")).map((p) => `${f}: ${p}`))).toEqual([]);
+    expect(files.filter((f) => /\brunCleanup\(/.test(readFileSync(join(DIR, f), "utf8")))).toEqual(["identity-admin.test.ts", "notifications.test.ts"]);
+  });
+
+  it("the rule catches the call that deleted the KI-125 sessions, and a clock that isn't fixed", () => {
+    expect(problems("const r = await m.runCleanup();")).not.toEqual([]);
+    expect(problems("const clock = Date.now(); await m.runCleanup(new Date(clock));")).toHaveLength(1);
+    expect(problems("const clock = Date.UTC(2001, 0, 2); await m.runCleanup(new Date());")).toHaveLength(1);
+    expect(problems("await m.deleteExpiredSessions();")).toHaveLength(1);
+    expect(problems("const clock = Date.UTC(2001, 0, 2); await m.runCleanup(new Date(clock));")).toEqual([]);
+  });
+});
+
+describe("shared usage counters (KI-136)", () => {
+  /** Reads only, whatever the filter: every other call on the model, and any SQL that writes the table, is refused. */
+  const READS = /^(?:findFirst|findFirstOrThrow|findMany|findUnique|findUniqueOrThrow|count|aggregate|groupBy)$/;
+  const problems = (src: string): string[] => {
+    const out: string[] = [];
+    for (const m of src.matchAll(/\busageCounter\b(?:\s*[?!]?\.\s*(\w+))?/g)) if (!m[1] || !READS.test(m[1])) out.push(`usageCounter.${m[1] ?? "(not a direct read)"}`);
+    if (/\b(?:DELETE\s+FROM|UPDATE|INSERT\s+INTO|TRUNCATE(?:\s+TABLE)?|MERGE\s+INTO)\s+(?:ONLY\s+)?(?:"?public"?\.)?"?usage_counter\b/i.test(src)) out.push("SQL write to usage_counter");
+    return out;
+  };
+
+  it("no integration suite writes them directly", () => {
+    const files = readdirSync(DIR).filter((f) => f.endsWith(".ts"));
+    expect(files.flatMap((f) => problems(readFileSync(join(DIR, f), "utf8")).map((p) => `${f}: ${p}`))).toEqual([]);
+  });
+
+  it.each([
+    'await p.usageCounter.deleteMany({ where: { metric: "x" } });',
+    "await p.usageCounter.deleteMany({ where: { day: d } });",
+    "await p.usageCounter.deleteMany({ where });",
+    "await p.usageCounter\n  .delete({ where: { metric_day: k } });",
+    'await p.usageCounter.updateMany({ where: { metric: "x" }, data: { count: 0 } });',
+    "await p.usageCounter.upsert(x);",
+    "const t = p.usageCounter; await t.deleteMany();",
+    "await p.$executeRaw`DELETE FROM usage_counter WHERE metric = ANY(${a}::text[])`;",
+    'await p.$executeRaw`UPDATE "usage_counter" SET count = 0`;',
+    "await p.$executeRaw`truncate table public.usage_counter`;",
+  ])("refuses %s", (src) => {
+    expect(problems(src)).toHaveLength(1);
+  });
+
+  it("allows reads", () => {
+    expect(problems('await p.usageCounter.findFirst({ where: { metric: "x" } }); await p.$queryRaw`SELECT * FROM usage_counter`;')).toEqual([]);
   });
 });

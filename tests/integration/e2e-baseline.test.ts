@@ -30,12 +30,14 @@ describe.skipIf(!enabled)("e2e read-only baseline", () => {
           return Prisma.raw(`"${x}"`);
         };
         const tables = (await tx.$queryRaw<{ t: string }[]>`SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`).map((r) => r.t);
-        const perTable: Record<string, { count: number; hash: string }> = {};
+        // `content` ignores updated_at: a row a suite changed and put back is touched, not changed (KI-132 table check).
+        const perTable: Record<string, { count: number; hash: string; content: string }> = {};
         for (const t of tables) {
-          const [r] = await tx.$queryRaw<{ n: bigint; h: string | null }[]>(
-            Prisma.sql`SELECT count(*) AS n, md5(coalesce(string_agg(md5(x::text), '' ORDER BY md5(x::text)), '')) AS h FROM ${ident(t)} x`,
+          const [r] = await tx.$queryRaw<{ n: bigint; h: string | null; c: string | null }[]>(
+            Prisma.sql`SELECT count(*) AS n, md5(coalesce(string_agg(md5(x::text), '' ORDER BY md5(x::text)), '')) AS h,
+              md5(coalesce(string_agg(md5((to_jsonb(x) - 'updated_at')::text), '' ORDER BY md5((to_jsonb(x) - 'updated_at')::text)), '')) AS c FROM ${ident(t)} x`,
           );
-          perTable[t] = { count: Number(r!.n), hash: r!.h ?? "" };
+          perTable[t] = { count: Number(r!.n), hash: r!.h ?? "", content: r!.c ?? "" };
         }
         const [audit] = await tx.$queryRaw<{ n: bigint; max: bigint | null }[]>`SELECT count(*) AS n, max(id) AS max FROM audit_log`;
         const maxId = audit!.max ?? BigInt(0);

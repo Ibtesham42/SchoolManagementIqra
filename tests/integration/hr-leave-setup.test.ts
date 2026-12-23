@@ -387,6 +387,8 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
   });
 
   it("weekly off: settings.manage saves a normalised value, invalid combinations refused, audited", async () => {
+    // Saving the value already stored writes nothing (by design), so start from a different one whatever Test holds (KI-134).
+    await m.updateStaffWeeklyOff(superAdmin, { days: [0], saturdays: [] });
     await m.updateStaffWeeklyOff(superAdmin, { days: [0], saturdays: [4, 2] });
     expect(await m.getStaffWeeklyOff(superAdmin)).toEqual({
       days: [0],
@@ -399,6 +401,8 @@ describe.skipIf(!enabled)("HR leave set-up (integration)", () => {
       await m.prisma.auditLog.count({
         where: {
           action: "settings.weekly_off_update",
+          actorId: superAdmin.userId, // this run's own entry, not another writer's
+          after: { path: ["weeklyOff", "saturdays"], equals: [2, 4] },
           at: { gte: new Date(Date.now() - 60_000) }, // AuditLog's timestamp column is `at` (KI-064)
         },
       }),

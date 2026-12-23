@@ -217,10 +217,16 @@ describe.skipIf(!enabled)("identity administration (integration)", () => {
 
   it("cleanup removes expired sessions and buckets only", async () => {
     const t = await m.prisma.user.findUniqueOrThrow({ where: { username: `${run}-t1` } });
-    await m.prisma.session.create({ data: { userId: t.id, tokenHash: `expired-${run}`, expiresAt: new Date(Date.now() - 1000) } });
+    // The job covers the whole database, so it runs with a clock in 2001: only this test's own row is expired then (KI-135).
+    const clock = Date.UTC(2001, 0, 2);
+    const at = (name: string, ms: number) => m.prisma.session.create({ data: { userId: t.id, tokenHash: `${name}-${run}`, expiresAt: new Date(ms) } });
+    const expired = await at("expired", clock - 1000);
+    const notYet = await at("not-yet", clock + 1000);
     const live = await m.createSession(t.id, { long: false });
-    const r = await m.runCleanup();
-    expect(r.sessions).toBeGreaterThanOrEqual(1);
+    const r = await m.runCleanup(new Date(clock));
+    expect(r).toEqual({ sessions: 1, rateLimitBuckets: 0, resetTokens: 0, usageCounters: 0, notifications: 0 });
+    expect(await m.prisma.session.count({ where: { id: expired.id } })).toBe(0);
+    expect(await m.prisma.session.count({ where: { id: notYet.id } })).toBe(1);
     expect(await m.validateSessionToken(live.token)).not.toBeNull();
   });
 });
