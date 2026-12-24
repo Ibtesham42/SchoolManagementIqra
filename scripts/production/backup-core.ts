@@ -12,6 +12,18 @@ import { assertNoJsDates, assertReadOnly, decryptBackup, DrillError, encryptBack
 
 /** Production's identity (ids, not secrets — the same ones as in fill-golive.ps1). */
 export const PRODUCTION = { branch: "br-bitter-frog-aoz82lf7", endpoint: "ep-green-queen-ao8dwj1v" } as const;
+/**
+ * Development and Test for the restore checks when there is no .env (restore-test.ps1). Ids only; the addresses are
+ * not real and are never connected to: resolveDrillPlan just compares their endpoint ids with the target's.
+ */
+export const KNOWN_TARGETS = {
+  SEED_TARGET_BRANCH_ID: "br-morning-scene-aoxm8ctk",
+  SEED_TARGET_ENDPOINT_ID: "ep-quiet-river-aoywr8xg",
+  DIRECT_URL: "postgresql://ep-quiet-river-aoywr8xg.invalid/none",
+  TEST_DATABASE_URL: "postgresql://ep-quiet-brook-aoktw1hh.invalid/none",
+  FORBIDDEN_BRANCH_IDS: "br-purple-credit-aooeex9m",
+  FORBIDDEN_ENDPOINT_IDS: "ep-quiet-brook-aoktw1hh",
+} as const;
 const TABLES: readonly string[] = APP_TABLES_IN_FK_ORDER;
 const NAME = /^school-(\d{4})(\d{2})(\d{2})-\d{6}\.scbak$/;
 

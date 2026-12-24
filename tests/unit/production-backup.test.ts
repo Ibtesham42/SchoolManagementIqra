@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backupsToRemove, openBackup, PRODUCTION, runBackupRestore, runProductionBackup, type BackupDeps } from "../../scripts/production/backup-core";
+import { backupsToRemove, KNOWN_TARGETS, openBackup, PRODUCTION, runBackupRestore, runProductionBackup, type BackupDeps } from "../../scripts/production/backup-core";
 import type { DrillClient } from "../../scripts/backup-drill-core";
 import { APP_TABLES_IN_FK_ORDER } from "../../scripts/db-tables";
 
@@ -105,6 +105,15 @@ describe("restore", () => {
   it("never writes to Production, even if the .env list forgets it", async () => {
     let connected = false;
     await expect(runBackupRestore(await file(), PASS, dev, target(PRODUCTION.branch, PRODUCTION.endpoint), async () => ((connected = true), fakeDb().client), () => {})).rejects.toThrow(/FORBIDDEN/);
+    expect(connected).toBe(false);
+  });
+  it.each([
+    ["Production", PRODUCTION.branch, PRODUCTION.endpoint],
+    ["Development", "br-morning-scene-aoxm8ctk", "ep-quiet-river-aoywr8xg"],
+    ["Test", "br-purple-credit-aooeex9m", "ep-quiet-brook-aoktw1hh"],
+  ])("without .env, still refuses %s before connecting", async (_n, branch, ep) => {
+    let connected = false;
+    await expect(runBackupRestore(await file(), PASS, KNOWN_TARGETS, target(branch, ep), async () => ((connected = true), fakeDb().client), () => {})).rejects.toThrow(/Refusing/);
     expect(connected).toBe(false);
   });
   it("refuses a database that already has rows", async () => {

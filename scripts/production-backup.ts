@@ -14,7 +14,7 @@ import pg from "pg";
 import { assertShellClean } from "../src/lib/db-target-guard";
 import type { DrillClient } from "./backup-drill-core";
 import { drillSessionOptions, isWithin, textDateTimeTypes } from "./drill-lib";
-import { openBackup, runBackupRestore, runProductionBackup } from "./production/backup-core";
+import { KNOWN_TARGETS, openBackup, runBackupRestore, runProductionBackup } from "./production/backup-core";
 
 const sanitize = (m: string) => m.replace(/postgres(ql)?:\/\/[^\s]+/g, "<url>").replace(/npg_[A-Za-z0-9]+/g, "***");
 const connect = (readOnly: boolean) => async (url: string) => {
@@ -52,7 +52,7 @@ async function main([command, flag, path]: string[]) {
     console.log(`OK: opens. Taken ${p.takenAt}, ${p.migrations.length} migrations, ${Object.keys(p.tables).length} tables`);
     for (const [t, rows] of Object.entries(p.tables)) if (rows.length) console.log(`  ${t}: ${rows.length}`);
   } else if (command === "restore") {
-    await runBackupRestore(readFileSync(path), passphrase, envFile(".env"), restoreTarget(), connect(false), (l) => console.log(l));
+    await runBackupRestore(readFileSync(path), passphrase, process.env.SCHOOLERP_RESTORE_URL ? KNOWN_TARGETS : envFile(".env"), restoreTarget(), connect(false), (l) => console.log(l));
   } else throw new Error("Unknown command.");
 }
 
