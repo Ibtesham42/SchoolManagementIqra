@@ -68,14 +68,39 @@
   --ring: var(--site-accent);
 }
 
-/* ERP sidebar: slate, so the staff area is never mistaken for the public website. */
+/*
+ * Staff area (ERP). Set on the root while the ERP shell is on screen, so dialogs, sheets and menus (rendered at the end
+ * of <body>) match too. Same navy family as the public site, but a working surface: cool canvas, white panels.
+ */
+:root:has(.erp) {
+  --foreground: oklch(0.24 0.03 262);
+  --card-foreground: oklch(0.24 0.03 262);
+  --popover-foreground: oklch(0.24 0.03 262);
+  --primary: oklch(0.45 0.14 262);
+  --primary-foreground: oklch(0.99 0.004 262);
+  --secondary: oklch(0.945 0.018 258);
+  --secondary-foreground: oklch(0.33 0.07 262);
+  --muted: oklch(0.96 0.008 256);
+  --muted-foreground: oklch(0.47 0.03 260);
+  --accent: oklch(0.945 0.022 258);
+  --accent-foreground: oklch(0.33 0.09 262);
+  --border: oklch(0.9 0.012 257);
+  --input: oklch(0.63 0.03 258);
+  --ring: oklch(0.55 0.16 260);
+  --canvas: oklch(0.972 0.006 256);
+  --erp-mark: oklch(0.8 0.15 78);
+}
+
+/* ERP sidebar and the staff sign-in panel: deep navy, so the staff area is never mistaken for the public website. */
 .erp-side {
-  --background: oklch(0.235 0.02 258);
-  --foreground: oklch(0.985 0.003 258);
-  --muted: oklch(0.335 0.025 258);
-  --muted-foreground: oklch(0.83 0.015 258);
-  --border: oklch(0.335 0.025 258);
-  --ring: oklch(0.8 0.05 258);
+  --background: oklch(0.25 0.055 264);
+  --foreground: oklch(0.985 0.004 258);
+  --muted: oklch(0.34 0.07 264);
+  --muted-foreground: oklch(0.84 0.025 258);
+  --border: oklch(0.36 0.06 264);
+  --ring: oklch(0.8 0.15 78);
+  --erp-mark: oklch(0.8 0.15 78);
+  scrollbar-color: oklch(0.45 0.06 264) transparent;
 }
 
 html {
@@ -97,6 +122,8 @@ html {
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
   --font-display: Georgia, "Noto Serif", "Times New Roman", serif;
   --color-site-accent: var(--site-accent);
+  --color-canvas: var(--canvas);
+  --color-erp-mark: var(--erp-mark);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -183,5 +210,38 @@ html {
   }
   .site :is(h1, h2) {
     @apply font-display;
+  }
+
+  /*
+   * ERP pages share these defaults instead of repeating them on 150+ screens. They sit in the base layer, so any utility
+   * class on an element still wins.
+   */
+  .erp main :is(.rounded-lg, .rounded-xl).border {
+    background-color: var(--card);
+  }
+  .erp main thead th {
+    @apply text-xs font-semibold text-muted-foreground;
+  }
+  .erp main tbody tr {
+    @apply transition-colors hover:bg-muted/60;
+  }
+  .erp main tbody td a {
+    color: var(--primary);
+  }
+  @media (pointer: coarse) {
+    .erp main tbody td a {
+      display: inline-block;
+      padding-block: 0.75rem; /* 44 px with one line of text */
+    }
+  }
+  .erp main :is(td, dd) {
+    font-variant-numeric: tabular-nums;
+  }
+  /* Tab bars scroll sideways on a phone; the bar itself would cover the tabs. */
+  .erp main nav.overflow-x-auto {
+    scrollbar-width: none;
+  }
+  .erp main nav.overflow-x-auto::-webkit-scrollbar {
+    display: none;
   }
 }

@@ -70,6 +70,20 @@ Logins: `demo.admin`, `demo.principal`, `demo.accountant`, `demo.teacher`, `demo
 5. Check in a private browser window that Vercel's protection asks for access, then use one share link: public pages open, `/admin/login` opens, ERP pages refuse.
 6. Owner: sign in, upload a document, open a PDF.
 
+## Production project (owner decision 2026-12-24)
+
+Vercel project `school-management-iqra`, Production variables only, on the existing Neon Production branch. The GitHub connection was removed and a private Blob store (`school-erp-private`, Singapore) connected on 2026-12-24. Functions run in `sin1`. **Live since 2026-12-24** from the branch folder (uncommitted changes included): 28 / 28 migrations, roles, placeholder settings and the first Super Admin are on Production; public pages and both sign-in pages answer 200. Not yet checked there: a real sign-in, file upload and PDF.
+
+## First-time Production database setup
+
+**Run on 2026-12-24 (owner-approved).** `scripts/production/fill-golive.ps1`, run by the owner, fills the file. Reads only `.env.golive` (git-ignored, filled in by the owner, never uploaded), which holds `PROD_DATABASE_URL` (pooled), `PROD_DIRECT_URL` (direct), `PROD_ADMIN_USERNAME`, `PROD_ADMIN_PASSWORD`, `PROD_TARGET_*` (Production) and the Development / Test ids that must be refused. Delete the file afterwards.
+
+| Command | What it does |
+|---|---|
+| `npm run prod:check` | Read-only: proves it is Production; shows how many tables, migrations and users it has |
+| `npm run prod:migrate -- --confirm-production` | **[approval]** Applies every migration in the folder, including `20261222000000_phase9_assistant` |
+| `npm run prod:seed -- --confirm-production` | **[approval]** Roles, permissions, placeholder school settings and the first Super Admin. Never changes an existing user |
+
 ## Plan and cost
 
 - **Hobby** is for personal, non-commercial use. Vercel's guidelines count financial gain by anyone involved, including a paid developer, so a client demo probably doesn't qualify.

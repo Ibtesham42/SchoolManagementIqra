@@ -15,7 +15,7 @@ export function MyDuties({ duties }: { duties: MyDuty[] }) {
   if (duties.length === 0) return null;
   return (
     <section className="grid gap-2 rounded-xl border p-4" aria-labelledby="my-duties-heading">
-      <h2 id="my-duties-heading" className="font-medium">
+      <h2 id="my-duties-heading" className="text-lg font-semibold">
         My duties
       </h2>
       <ul className="grid gap-2 text-sm">

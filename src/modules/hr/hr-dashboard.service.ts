@@ -17,6 +17,12 @@ const LIST = 10;
 const PERSON = { id: true, employeeCode: true, fullName: true, designation: { select: { name: true } } } as const;
 type Person = { id: string; employeeCode: string; fullName: string; designation: { name: string } };
 
+/** Staff working at the school now (active or on leave): one number for the ERP home page. Directory readers only. */
+export async function countCurrentStaff(ctx: AuthContext): Promise<number> {
+  employeeReadAccess(ctx);
+  return prisma.employee.count({ where: { deletedAt: null, employmentStatus: { in: ["ACTIVE", "ON_LEAVE"] } } });
+}
+
 export async function hrDashboard(ctx: AuthContext) {
   const { tier } = employeeReadAccess(ctx);
   const current = { deletedAt: null, employmentStatus: { in: ["ACTIVE", "ON_LEAVE"] as EmploymentStatus[] } };

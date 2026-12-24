@@ -186,3 +186,27 @@ export function activeNavHref(
   }
   return best;
 }
+
+/** Headings of the sidebar and the phone menu, in display order. Items keep their NAV_ITEMS order inside a group. */
+const NAV_GROUPS: { label: string | null; hrefs: string[] }[] = [
+  { label: null, hrefs: ["/erp"] },
+  { label: "Students", hrefs: ["/erp/admissions", "/erp/enquiries", "/erp/students", "/erp/students/registration", "/erp/academic", "/erp/certificates"] },
+  { label: "Staff", hrefs: ["/erp/hr", "/erp/leave", "/erp/staff-attendance", "/erp/payroll", "/erp/payroll/my-slips"] },
+  { label: "Fees and reports", hrefs: ["/erp/fees", "/erp/reports"] },
+  { label: "School", hrefs: ["/erp/transport", "/erp/library", "/erp/inventory", "/erp/school-documents", "/erp/events"] },
+  { label: "Communication", hrefs: ["/erp/notices", "/erp/website", "/erp/assistant"] },
+  { label: "Administration", hrefs: ["/erp/users", "/erp/roles", "/erp/settings", "/erp/account"] },
+];
+
+export interface NavGroup {
+  label: string | null;
+  items: NavItem[];
+}
+
+/** The given (already visible) items under their headings; empty groups are left out, and no item is ever dropped. */
+export function groupNavItems(items: NavItem[]): NavGroup[] {
+  const known = new Set(NAV_GROUPS.flatMap((g) => g.hrefs));
+  const groups = NAV_GROUPS.map((g) => ({ label: g.label, items: items.filter((i) => g.hrefs.includes(i.href)) }));
+  groups.push({ label: "Other", items: items.filter((i) => !known.has(i.href)) });
+  return groups.filter((g) => g.items.length > 0);
+}

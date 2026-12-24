@@ -58,3 +58,10 @@ ID cards: CR80 (85.6 × 54 mm), 10 per A4 with crop marks. Certificates/receipts
 - Lists of posts and downloads are ruled lists; photos keep a fixed ratio so nothing moves while loading. Page grids use `grid-cols-1` so a long word wraps.
 - Text about the school comes from settings or published CMS content only. The default home page leaves out any part with nothing published.
 - Check at 320, 375, 390, 430, 768, 1024 and 1440 px.
+
+## Staff area (2026-12-24)
+
+- Theme: `:root:has(.erp)` in `src/app/globals.css` (set on the root so dialogs and sheets match). `canvas` is the page background; panels are white. `.erp-side` is the navy sidebar and sign-in panel; `erp-mark` (marigold) is only for marks on navy.
+- Shared defaults for panels, tables, table links and tab bars sit in the base layer under `.erp main`; a utility class on an element wins. Don't repeat them per page.
+- Menu headings come from `NAV_GROUPS` in `components/erp/nav-items.ts`: add a new item there too (a unit test fails otherwise).
+- Home page: `getDashboardSummary` asks for a number only when the user holds its permission. The setup steps show only to those who can do them, until the school has staff and students.

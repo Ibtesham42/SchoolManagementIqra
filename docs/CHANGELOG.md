@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+- **Staff area design (2026-12-24):** navy theme for every ERP screen, menu grouped by area (sidebar and phone), the phone menu scrolls, and a home page with real numbers, common tasks and first steps for a new school. New staff sign-in screen.
+- **First-time Production setup commands (2026-12-24; run once, owner-approved):** `prod:check`, `prod:migrate` and `prod:seed` work only on the named Production database, refuse Development and Test, and write only with `--confirm-production`.
 - **Prepared for Vercel (2026-12-23, ADR-062; nothing deployed):** private file storage on Vercel Blob, a start-up check that refuses the wrong database, documents up to 4 MB there, and deployments only by hand. A page left open during an update now asks for a reload. New `demo:check`, `demo:migrate` and `demo:load` commands fill a separate, empty demo database with made-up data.
 - Fixed on phones and tablets (KI-142): the admission form, users list and inventory import no longer run off the screen; list links in seven ERP areas are easier to tap; days off in the staff attendance calendar are readable.
 - **Public website design (2026-12-23):** own look for the public site and family sign-in (navy, one accent, serif headings; `.site` tokens in `globals.css`), a menu bar that marks the current page, a phone menu that closes after use, links between related pages, ruled lists instead of card grids, and a home page built from published content. The ERP sidebar and Admin login use slate. Fixed: a very long word could make a page wider than a phone.

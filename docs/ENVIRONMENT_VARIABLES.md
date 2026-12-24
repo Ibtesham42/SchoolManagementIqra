@@ -9,6 +9,7 @@ Names only — **never commit values**. `.env.example` mirrors this list with em
 | `APP_DATABASE_ENDPOINT_ID` | Vercel | Neon endpoint (`ep-…`) this deployment may use; it refuses to run on any other. With `FORBIDDEN_ENDPOINT_IDS` it keeps a demo away from Production (VERCEL_DEPLOYMENT.md) |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Vercel | 32 bytes, base64. Keeps forms in open pages valid across deployments |
 | `DEMO_*` | demo | Only in `.env.demo`, never in `.env` or on Vercel (VERCEL_DEPLOYMENT.md) |
+| `PROD_*` | first Production setup | Only in `.env.golive`, never in `.env` or on Vercel (VERCEL_DEPLOYMENT.md) |
 | `TEST_DATABASE_URL` | for integration tests | Connection string of a separate Neon **`test`** branch. Tests use only this URL and are skipped without it — they never touch development or production data |
 | `TEST_TARGET_BRANCH_ID`, `TEST_TARGET_ENDPOINT_ID` | **required for integration tests** (S-05, 2026-11-10) | The Neon **test** branch id (`br-…`) and endpoint id (`ep-…`). Not secrets. `npm run test:integration` refuses to start unless `TEST_DATABASE_URL`'s host is this endpoint, it is neither development (`SEED_TARGET_*`) nor in `FORBIDDEN_*`, no database variable is set in the shell, and the live server (read-only) reports exactly this branch/endpoint |
 | `E2E_TARGET_BRANCH_ID`, `E2E_TARGET_ENDPOINT_ID` | e2e only (S-06) | Allow-list for the database behind `E2E_DATABASE_URL` (development or test). Not secrets |
