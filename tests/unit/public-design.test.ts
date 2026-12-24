@@ -7,11 +7,21 @@ vi.mock("server-only", () => ({}));
 
 import { DEFAULT_HEADER_MENU, sectionLinks } from "@/app/(public)/default-menu";
 import { clip, pageExcerpt } from "@/app/(public)/excerpt";
+import { boardLines } from "@/components/public/school-scene";
 import { SectionLinks } from "@/components/public/section-links";
 import { isCurrent } from "@/components/public/site-nav";
 import { WelcomeHome } from "@/components/public/welcome-home";
 
 const page = (sections: { type: "hero" | "rich_text"; content: unknown }[]) => ({ slug: "about", title: "About us", description: null, publishedAt: new Date(0), sections });
+
+describe("the drawn school", () => {
+  it("paints the school's name on the board in at most two lines, and leaves a very long one off", () => {
+    expect(boardLines("Demo Public School")).toEqual(["Demo Public School"]);
+    expect(boardLines("Sample Public Higher Secondary School")).toEqual(["Sample Public Higher", "Secondary School"]);
+    expect(boardLines("A".repeat(30))).toEqual([]);
+    expect(boardLines("Sample ".repeat(9))).toEqual([]);
+  });
+});
 
 describe("navigation", () => {
   it("marks the page and the area it belongs to, never Home for every page, never an external link", () => {
@@ -48,7 +58,7 @@ describe("home page excerpts", () => {
   });
 
   it("a part with nothing published is left out of the home page", () => {
-    const html = renderToStaticMarkup(createElement(WelcomeHome, { schoolName: "Demo Public School", place: null, photo: null, notices: [], news: [], events: [], principal: null, about: null }));
+    const html = renderToStaticMarkup(createElement(WelcomeHome, { schoolName: "Demo Public School", place: null, phone: null, photo: null, notices: [], news: [], events: [], principal: null, about: null }));
     expect(html).not.toMatch(/<img|News and events|See all/);
     expect(html.match(/<h1/g)).toHaveLength(1);
   });

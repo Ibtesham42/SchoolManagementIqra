@@ -5,7 +5,7 @@ import { WelcomeHome } from "@/components/public/welcome-home";
 import { pageExcerpt } from "./excerpt";
 import { PageSections } from "./page-sections";
 import { toPostListItem } from "./post-views";
-import { fileSrc } from "./site-data";
+import { contactProfile, fileSrc } from "./site-data";
 
 export async function generateMetadata(): Promise<Metadata> {
   const [page, profile] = await Promise.all([getPublishedPage("home"), getSchoolProfilePublic()]);
@@ -37,12 +37,15 @@ export default async function HomePage() {
     getPublishedPage("about"),
   ]);
   const tz = profile.timezone;
+  const contact = contactProfile(profile);
+  const hasContact = contact.addressLines.length > 0 || contact.phones.length > 0 || !!contact.email;
   const cover = albums.rows.find((a) => a.coverFileId);
   return (
     <>
       <WelcomeHome
         schoolName={profile.name}
         place={place || null}
+        phone={contact.phones[0] ?? null}
         photo={cover?.coverFileId ? { src: fileSrc(cover.coverFileId), alt: cover.coverAlt ?? "" } : null}
         notices={notices.rows.slice(0, 4).map((p) => toPostListItem("NOTICE", p, tz))}
         news={news.rows.slice(0, 3).map((p) => toPostListItem("NEWS", p, tz))}
@@ -53,8 +56,9 @@ export default async function HomePage() {
       <PageSections
         sections={[
           ...(albums.rows.length > 0 ? [{ type: "gallery" as const, content: { heading: "Photo gallery", count: 4 } }] : []),
-          { type: "call_to_action", content: { heading: "Thinking of joining us?", text: "Send an admission enquiry and the admission office will contact you.", cta: { label: "Send an enquiry", href: "/admissions#enquiry" } } },
-          { type: "contact_details", content: { heading: "Contact us", showMap: true } },
+          { type: "call_to_action", content: { heading: "Admission for your child", text: "Tell us your child's name and class. The admission office will contact you.", cta: { label: "Fill the enquiry form", href: "/admissions#enquiry" } } },
+          // Nothing to show until the school fills in its address or phone (Settings → School profile).
+          ...(hasContact ? [{ type: "contact_details" as const, content: { heading: "Visit or call the school", showMap: true } }] : []),
         ]}
       />
     </>

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import "./site-fonts.css";
 
 export const metadata: Metadata = {
   title: { default: "School", template: "%s · School" },

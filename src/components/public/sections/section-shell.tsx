@@ -5,7 +5,7 @@ export function SectionShell({ heading, label, children, muted }: { heading?: st
   return (
     <section aria-label={heading ? undefined : label} className={muted ? "bg-muted" : undefined}>
       <div className="mx-auto grid max-w-6xl grid-cols-1 gap-5 px-4 py-9 md:py-14">
-        {heading && <h2 className="text-2xl font-bold text-balance break-words text-primary md:text-[1.75rem]">{heading}</h2>}
+        {heading && <h2 className="text-2xl font-bold text-balance break-words text-primary md:text-[2rem]">{heading}</h2>}
         {children}
       </div>
     </section>

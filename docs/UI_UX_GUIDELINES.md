@@ -65,3 +65,10 @@ ID cards: CR80 (85.6 × 54 mm), 10 per A4 with crop marks. Certificates/receipts
 - Shared defaults for panels, tables, table links and tab bars sit in the base layer under `.erp main`; a utility class on an element wins. Don't repeat them per page.
 - Menu headings come from `NAV_GROUPS` in `components/erp/nav-items.ts`: add a new item there too (a unit test fails otherwise).
 - Home page: `getDashboardSummary` asks for a number only when the user holds its permission. The setup steps show only to those who can do them, until the school has staff and students.
+
+## Public website (2026-12-24)
+
+- Home without a photo: `SchoolScene`, a decorative SVG; only the name on the board is real. The cover of the newest published album replaces it. Never use stock photos as if they showed the school.
+- Colours under `.site`: school-board blue for text and buttons, `sky-band` behind titles, bus yellow only as a fill with dark text, green only for the notice board.
+- Type: Baloo 2 (headings) and Mukta (text), files in `src/assets/fonts` (OFL), declared in `src/app/site-fonts.css`. No request to Google.
+- A section with nothing to show is left out, heading included.

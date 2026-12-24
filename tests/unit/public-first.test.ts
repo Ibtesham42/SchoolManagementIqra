@@ -58,7 +58,7 @@ describe("public navigation", () => {
   });
 
   it("the home cards lead to public pages; the header offers the family sign-in, the footer the staff one", () => {
-    const home = renderToStaticMarkup(createElement(WelcomeHome, { schoolName: "Demo Public School", place: null, photo: null, notices: [], news: [], events: [], principal: null, about: null }));
+    const home = renderToStaticMarkup(createElement(WelcomeHome, { schoolName: "Demo Public School", place: null, phone: null, photo: null, notices: [], news: [], events: [], principal: null, about: null }));
     expect(home).toMatch(/<h1[^>]*>Demo Public School<\/h1>/);
     for (const [, href] of home.matchAll(/href="([^"]+)"/g)) expect(isPublicRoute(href!.split("#")[0]!), href).toBe(true);
     const header = renderToStaticMarkup(createElement(SiteHeader, { schoolName: "Demo Public School", logoSrc: null, menu: DEFAULT_HEADER_MENU }));
