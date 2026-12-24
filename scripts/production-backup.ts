@@ -4,7 +4,8 @@
  *
  *   run --dest <folder>       back up now
  *   check --from <file>       open a backup and show what is in it (counts only)
- *   restore --from <file>     into the empty database of .env.restore.local (owner approval)
+ *   restore --from <file>     into the empty database of .env.restore.local, or the one restore-test.ps1 passes in
+ *                             SCHOOLERP_RESTORE_URL/_BRANCH/_ENDPOINT (owner approval)
  */
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -22,6 +23,12 @@ const connect = (readOnly: boolean) => async (url: string) => {
   return c as unknown as DrillClient;
 };
 const envFile = (n: string) => parse(readFileSync(resolve(n)));
+
+/** Same checks either way (resolveDrillPlan + live identity): never Production, Development or Test. */
+function restoreTarget(): Record<string, string | undefined> {
+  const e = process.env;
+  return e.SCHOOLERP_RESTORE_URL ? { DIRECT_URL: e.SCHOOLERP_RESTORE_URL, DRILL_TARGET_BRANCH_ID: e.SCHOOLERP_RESTORE_BRANCH, DRILL_TARGET_ENDPOINT_ID: e.SCHOOLERP_RESTORE_ENDPOINT } : envFile(".env.restore.local");
+}
 
 async function main([command, flag, path]: string[]) {
   assertShellClean(process.env);
@@ -45,7 +52,7 @@ async function main([command, flag, path]: string[]) {
     console.log(`OK: opens. Taken ${p.takenAt}, ${p.migrations.length} migrations, ${Object.keys(p.tables).length} tables`);
     for (const [t, rows] of Object.entries(p.tables)) if (rows.length) console.log(`  ${t}: ${rows.length}`);
   } else if (command === "restore") {
-    await runBackupRestore(readFileSync(path), passphrase, envFile(".env"), envFile(".env.restore.local"), connect(false), (l) => console.log(l));
+    await runBackupRestore(readFileSync(path), passphrase, envFile(".env"), restoreTarget(), connect(false), (l) => console.log(l));
   } else throw new Error("Unknown command.");
 }
 
