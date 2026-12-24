@@ -1,10 +1,10 @@
-import type { Metadata } from "next";
 import { MAX_QUESTION_CHARS } from "@/chatbot/answer";
 import { loadAssistantSettings } from "@/chatbot/store";
 import { PageHeading } from "@/components/public/page-heading";
 import { AssistantForm } from "./assistant-form";
+import { publicMetadata } from "../page-meta";
 
-export const metadata: Metadata = { title: "Ask the school" };
+export const generateMetadata = () => publicMetadata({ path: "/assistant", title: "Ask the school" });
 
 /**
  * Phase 9-M2 — public /assistant: answers questions about the school from its published FAQs and information only

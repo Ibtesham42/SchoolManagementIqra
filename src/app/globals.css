@@ -248,3 +248,23 @@ html {
     display: none;
   }
 }
+
+/* Public website: the menu link's "on its way" ring appears after 200 ms; without motion it just stays still. */
+.link-pending {
+  animation: link-pending-in 1ms 200ms both, link-pending-turn 0.8s linear 200ms infinite;
+}
+@keyframes link-pending-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes link-pending-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .link-pending {
+    animation: link-pending-in 1ms 200ms both;
+  }
+}

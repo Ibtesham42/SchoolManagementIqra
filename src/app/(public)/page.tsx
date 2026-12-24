@@ -3,13 +3,16 @@ import { getPublishedPage, listPublishedAlbums, listPublishedPosts, listUpcoming
 import { getSchoolProfilePublic } from "@/modules/settings/settings.public";
 import { WelcomeHome } from "@/components/public/welcome-home";
 import { pageExcerpt } from "./excerpt";
+import { publicMetadata } from "./page-meta";
 import { PageSections } from "./page-sections";
 import { toPostListItem } from "./post-views";
 import { contactProfile, fileSrc } from "./site-data";
 
 export async function generateMetadata(): Promise<Metadata> {
   const [page, profile] = await Promise.all([getPublishedPage("home"), getSchoolProfilePublic()]);
-  return { title: { absolute: profile.name }, description: page?.description ?? undefined };
+  const hero = page?.sections.find((s) => s.type === "hero")?.content as { imageFileId?: string } | undefined;
+  const cover = hero?.imageFileId ?? (await listPublishedAlbums(1)).rows.find((a) => a.coverFileId)?.coverFileId;
+  return publicMetadata({ path: "/", title: profile.name, description: page?.description, image: cover ? fileSrc(cover) : null });
 }
 
 /**

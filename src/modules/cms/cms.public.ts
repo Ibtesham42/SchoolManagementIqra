@@ -2,7 +2,8 @@ import { prisma } from "@/lib/db";
 import { hitLocal, RULES } from "@/lib/rate-limit";
 import { anonymousFileMisses } from "@/lib/http/public-file-guards";
 import { TtlCache } from "@/lib/ttl-cache";
-import { isPubliclyVisible } from "./cms.rules";
+import { richTextToPlain } from "@/lib/rich-text";
+import { isPubliclyVisible, rankMatches, searchTokens, SYSTEM_PAGES } from "./cms.rules";
 import { isSectionType, SECTION_SCHEMAS, type SectionType } from "./sections";
 
 /**
@@ -157,6 +158,22 @@ export async function listUpcomingEvents(nowMs = Date.now()): Promise<PublicPost
   return rows.filter((r) => visible(r, now));
 }
 
+/** Published events that are over (the exact opposite of listUpcomingEvents), latest first, 12 per page. */
+export async function listPastEvents(page = 1, nowMs = Date.now()): Promise<{ rows: PublicPostSummary[]; hasMore: boolean }> {
+  const p = Number.isInteger(page) && page >= 1 && page <= 500 ? page : 1;
+  const now = new Date(nowMs);
+  const where = { kind: "EVENT" as const, ...PUBLISHED_WINDOW(now), AND: [{ OR: [{ eventEndsAt: { lt: now } }, { eventEndsAt: null, eventStartsAt: { lt: new Date(nowMs - 24 * 3600 * 1000) } }] }] };
+  const rows = await cachedPage(
+    "posts",
+    "past-events",
+    p,
+    () => prisma.cmsPost.count({ where }),
+    async () => (await prisma.cmsPost.findMany({ where, orderBy: [{ eventStartsAt: "desc" }, { id: "asc" }], skip: (p - 1) * PUBLIC_PAGE_SIZE, take: PUBLIC_PAGE_SIZE + 1, select: postSelect })) as PublicPostSummary[],
+    nowMs,
+  );
+  return { rows: rows.filter((r) => visible(r, now)).slice(0, PUBLIC_PAGE_SIZE), hasMore: rows.length > PUBLIC_PAGE_SIZE };
+}
+
 export type PublicPost = PublicPostSummary & { body: string; kind: Kind };
 export async function getPublishedPost(kind: Kind, slug: string, nowMs = Date.now()): Promise<PublicPost | null> {
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) || slug.length > 120) return null;
@@ -203,6 +220,46 @@ export async function getPublishedAlbum(slug: string, nowMs = Date.now()): Promi
       select: { slug: true, title: true, description: true, occasionOn: true, publishAt: true, images: { orderBy: [{ sortOrder: "asc" }, { id: "asc" }], take: 500, select: { fileId: true, altText: true, caption: true } } },
     })) as PublicAlbum | null, nowMs);
   return a && a.publishAt <= now ? a : null;
+}
+
+// ───────────────────────────── Search and sitemap ─────────────────────────────
+
+export type PublicIndexEntry = { area: "Notices" | "News" | "Events" | "Gallery" | "Downloads" | "Pages"; title: string; text: string; href: string; publishAt: Date };
+const POST_INDEX = { NOTICE: ["Notices", "/notices"], NEWS: ["News", "/news"], EVENT: ["Events", "/events"] } as const;
+const INDEX_MAX = 300;
+
+/**
+ * Everything published that has a title: the newest 300 posts and 200 albums, and the downloads. Titles and summaries only.
+ * Loaded once per cache lifetime whatever is searched for, so a flood of made-up searches never reaches the database.
+ */
+export async function listPublishedIndex(nowMs = Date.now()): Promise<PublicIndexEntry[]> {
+  const now = new Date(nowMs);
+  const [posts, albums, downloads] = await Promise.all([
+    cached("posts", "index", () => prisma.cmsPost.findMany({ where: PUBLISHED_WINDOW(now), orderBy: [{ publishAt: "desc" }, { id: "asc" }], take: INDEX_MAX, select: { kind: true, slug: true, title: true, summary: true, publishAt: true, expiresAt: true, eventLocation: true } }), nowMs),
+    cached("gallery", "index", () => prisma.cmsGalleryAlbum.findMany({ where: { ...ALBUM_WINDOW(now), images: { some: {} } }, orderBy: [{ publishAt: "desc" }, { id: "asc" }], take: 200, select: { slug: true, title: true, description: true, publishAt: true } }), nowMs),
+    listPublishedDownloads(nowMs),
+  ]);
+  return [
+    ...posts.filter((r) => visible(r, now)).map((r) => ({ area: POST_INDEX[r.kind][0], title: r.title, text: [r.summary, r.eventLocation].filter(Boolean).join(" · "), href: `${POST_INDEX[r.kind][1]}/${encodeURIComponent(r.slug)}`, publishAt: r.publishAt! })),
+    ...albums.filter((a) => a.publishAt && a.publishAt <= now).map((a) => ({ area: "Gallery" as const, title: a.title, text: a.description ?? "", href: `/gallery/${encodeURIComponent(a.slug)}`, publishAt: a.publishAt! })),
+    ...downloads.map((d) => ({ area: "Downloads" as const, title: d.title, text: [d.description, d.category].filter(Boolean).join(" · "), href: `/api/v1/files/${encodeURIComponent(d.fileId)}`, publishAt: d.publishAt })),
+  ];
+}
+
+/** Public search: published pages (with their text), posts, albums and downloads that contain every word. At most 40. */
+export async function searchPublished(query: string, nowMs = Date.now()): Promise<PublicIndexEntry[]> {
+  const tokens = searchTokens(query);
+  if (tokens.length === 0) return [];
+  const [index, pages] = await Promise.all([listPublishedIndex(nowMs), Promise.all(SYSTEM_PAGES.filter((p) => p.slug !== "home").map((p) => getPublishedPage(p.slug, nowMs)))]);
+  const written = pages.flatMap((p): PublicIndexEntry[] => {
+    if (!p) return [];
+    const body = p.sections.flatMap((s) => {
+      const c = s.content as { heading?: string; body?: string; items?: { title: string; text: string }[] };
+      return [c.heading ?? "", c.body ? richTextToPlain(c.body) : "", ...(c.items ?? []).map((i) => `${i.title} ${i.text}`)];
+    });
+    return [{ area: "Pages", title: p.title, text: [p.description ?? "", ...body].filter(Boolean).join(" "), href: `/${p.slug}`, publishAt: p.publishedAt }];
+  });
+  return rankMatches([...written, ...index], tokens).slice(0, 40);
 }
 
 export type PublicMenuItem = { label: string; href: string; openInNewTab: boolean; children: { label: string; href: string; openInNewTab: boolean }[] };

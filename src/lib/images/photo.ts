@@ -82,6 +82,12 @@ export async function stripDocumentImageMetadata(input: Uint8Array, format: "ima
 /** Phase 8B-M2: longest side of a website image after processing. */
 export const CMS_IMAGE_MAX_SIDE = 1600;
 
+/** A smaller WebP copy of an already PUBLIC image, for phones. Never larger than the original; throws if it can't be read. */
+export async function shrinkImage(input: Uint8Array, width: number): Promise<Buffer> {
+  const sharp = await loadSharp();
+  return sharp(input, { limitInputPixels: PHOTO_MAX_INPUT_PIXELS, sequentialRead: true }).resize({ width, withoutEnlargement: true }).webp({ quality: 78 }).toBuffer();
+}
+
 /**
  * Phase 8B-M2 (PHASE_8_PLAN §2.3) — a website image (gallery, post cover, page banner) is decoded and re-encoded as
  * WebP: orientation applied, at most 1600 px on the longest side (never enlarged), ALL metadata dropped (EXIF incl. GPS

@@ -3,6 +3,8 @@
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, type ReactNode } from "react";
 import { ChevronDown, LogIn, Menu, X } from "lucide-react";
+import { LinkPending } from "./link-pending";
+import { SearchForm } from "./search-form";
 import { SiteLink } from "./site-link";
 
 export type SiteMenuItem = { label: string; href: string; openInNewTab: boolean; children: { label: string; href: string; openInNewTab: boolean }[] };
@@ -21,6 +23,7 @@ function NavLink({ item, path, className }: { item: { label: string; href: strin
   return (
     <SiteLink href={item.href} newTab={item.openInNewTab} current={item.href === path ? "page" : isCurrent(item.href, path) ? "true" : undefined} className={className}>
       {item.label}
+      {item.href.startsWith("/") && <LinkPending />}
     </SiteLink>
   );
 }
@@ -71,6 +74,9 @@ export function PhoneMenu({ menu }: { menu: SiteMenuItem[] }) {
           Menu
         </summary>
         <nav aria-label="Main" className="absolute inset-x-0 top-full z-30 max-h-[calc(100dvh-5rem)] overflow-y-auto border-y bg-background px-4 py-3 shadow-lg">
+          <div className="mx-auto max-w-6xl pt-1 pb-3">
+            <SearchForm id="menu-search" />
+          </div>
           <ul className="mx-auto grid max-w-6xl gap-x-6 sm:grid-cols-2">
             {menu.map((m) => (
               <li key={`${m.label}-${m.href}`}>
@@ -101,7 +107,7 @@ export function PhoneMenu({ menu }: { menu: SiteMenuItem[] }) {
 /** From lg: a row with every top-level page; the current one is underlined. */
 export function DesktopMenu({ menu }: { menu: SiteMenuItem[] }) {
   const path = usePathname() ?? "";
-  const top = `inline-flex min-h-12 items-center gap-1 border-b-3 border-transparent px-3 text-[1.02rem] font-semibold hover:text-primary focus-visible:ring-inset ${FOCUS}`;
+  const top = `inline-flex min-h-12 items-center gap-1 border-b-3 px-3 text-[1.02rem] font-semibold hover:text-primary focus-visible:ring-inset ${FOCUS}`;
   return (
     <MenuBehaviour className="hidden lg:block">
       <nav aria-label="Main" className="mx-auto max-w-6xl px-4">
@@ -109,10 +115,10 @@ export function DesktopMenu({ menu }: { menu: SiteMenuItem[] }) {
           {menu.map((m, i) => (
             <li key={`${m.label}-${m.href}`}>
               {m.children.length === 0 ? (
-                <NavLink item={m} path={path} className={`${top} aria-[current]:border-site-accent aria-[current]:text-primary`} />
+                <NavLink item={m} path={path} className={`${top} border-transparent aria-[current]:border-site-accent aria-[current]:text-primary`} />
               ) : (
                 <details name="site-menu" className="group relative">
-                  <summary className={`${top} cursor-pointer list-none [&::-webkit-details-marker]:hidden ${[m, ...m.children].some((x) => isCurrent(x.href, path)) ? "border-site-accent text-primary" : ""}`}>
+                  <summary className={`${top} cursor-pointer list-none [&::-webkit-details-marker]:hidden ${[m, ...m.children].some((x) => isCurrent(x.href, path)) ? "border-site-accent text-primary" : "border-transparent"}`}>
                     {m.label}
                     <ChevronDown aria-hidden="true" className="size-4 transition-transform group-open:rotate-180" />
                   </summary>

@@ -132,8 +132,8 @@ test.describe("Phase 8D G2 public detail pages", () => {
       const path = await withPage(browser, anonCtx(360), async (a) => {
         expect((await a.goto(k.listing))?.status()).toBe(200);
         if (k.kind === "EVENT") {
-          // By design a future event is listed twice: once under "Upcoming", once under "All events" (post-views).
-          for (const region of ["Upcoming", "All events"]) await expect(a.getByRole("region", { name: region, exact: true }).getByRole("link", { name: k.title })).toHaveCount(1);
+          // A coming event is listed once, under "Upcoming"; "Earlier events" holds only events that are over.
+          await expect(a.getByRole("link", { name: k.title })).toHaveCount(1);
           await a.getByRole("region", { name: "Upcoming", exact: true }).getByRole("link", { name: k.title }).click();
         } else {
           await a.getByRole("link", { name: k.title }).click();

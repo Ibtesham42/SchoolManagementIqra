@@ -1,8 +1,8 @@
-import type { Metadata } from "next";
 import { parsePublicPage } from "@/components/public/pager";
 import { PostListingPage } from "../post-views";
+import { publicMetadata } from "../page-meta";
 
-export const metadata: Metadata = { title: "News" };
+export const generateMetadata = () => publicMetadata({ path: "/news", title: "News" });
 
 /** Phase 8C-M2 — public /news (published only, 12 per page). */
 export default async function NewsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {

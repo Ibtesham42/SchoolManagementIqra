@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { LogIn } from "lucide-react";
+import { LogIn, Search } from "lucide-react";
 import { DesktopMenu, PhoneMenu, PORTAL_LOGIN, type SiteMenuItem } from "./site-nav";
 
 export type { SiteMenuItem };
@@ -25,6 +25,9 @@ export function SiteHeader({ schoolName, logoSrc, menu }: { schoolName: string; 
           <span className="line-clamp-2 font-display text-xl leading-tight font-bold break-words text-primary lg:text-3xl">{schoolName}</span>
         </Link>
         <div className="flex shrink-0 items-center gap-2">
+          <Link href="/search" className={`hidden min-h-11 items-center gap-2 rounded-md px-3 text-sm font-semibold text-primary hover:bg-muted lg:inline-flex ${FOCUS}`}>
+            <Search aria-hidden="true" className="size-4" /> Search
+          </Link>
           <Link href="/login" className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md text-sm font-semibold text-primary hover:bg-muted sm:px-3 lg:border lg:border-input ${FOCUS}`}>
             <LogIn aria-hidden="true" className="size-5 sm:size-4" /> <span className="sr-only sm:not-sr-only">{PORTAL_LOGIN}</span>
           </Link>

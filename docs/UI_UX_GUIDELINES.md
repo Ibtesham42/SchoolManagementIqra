@@ -72,3 +72,7 @@ ID cards: CR80 (85.6 × 54 mm), 10 per A4 with crop marks. Certificates/receipts
 - Colours under `.site`: school-board blue for text and buttons, `sky-band` behind titles, bus yellow only as a fill with dark text, green only for the notice board.
 - Type: Baloo 2 (headings) and Mukta (text), files in `src/assets/fonts` (OFL), declared in `src/app/site-fonts.css`. No request to Google.
 - A section with nothing to show is left out, heading included.
+- Page shapes live in `cms-page-view.tsx` (letter, articles) and `page-sections.tsx` (`layout`): Facilities uses one Banner section per facility (photo + text), Academics and Our staff use Highlights (title + text).
+- Photos go through `SiteImage` (srcset from `?w=`), never Next's image optimiser: an unpublished photo must disappear at once.
+- No `loading.tsx` under `(public)`: streaming would turn the 404 of an unpublished item into a 200. Menu links show a small ring instead (`LinkPending`).
+- An empty page says so in one sentence and links to pages that help (`NextSteps`).

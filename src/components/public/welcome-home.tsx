@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { BadgeCheck, CalendarDays, FileDown, Images, Megaphone, NotebookPen, Phone, type LucideIcon } from "lucide-react";
+import { EventList } from "./post-layouts";
 import { PostList, type PostListItem } from "./post-list";
 import { SchoolScene } from "./school-scene";
-import { HeroSection } from "./sections/hero-section";
+import { SiteImage } from "./site-image";
 import { SectionShell } from "./sections/section-shell";
 
 /** The opening of a published page, with a link to the rest. */
@@ -42,7 +43,7 @@ export function WelcomeHome({ schoolName, place, phone, photo, notices, news, ev
   return (
     <>
       {photo ? (
-        <HeroSection first heading={schoolName} subheading={place ?? undefined} imageSrc={photo.src} imageAlt={photo.alt} cta={{ label: "Admission enquiry", href: "/admissions#enquiry" }} />
+        <PhotoHero schoolName={schoolName} place={place} phone={phone} photo={photo} />
       ) : (
         <DrawnHero schoolName={schoolName} place={place} phone={phone} />
       )}
@@ -81,7 +82,7 @@ function Posts({ title, items, href, more }: { title: string; items: PostListIte
     <div className="grid min-w-0 grid-cols-1 content-start gap-3">
       {/* Not a heading level of its own: the items below are h3. */}
       <p className="text-lg font-semibold">{title}</p>
-      <PostList items={items} emptyText="" />
+      {href === "/events" ? <EventList items={items} /> : <PostList items={items} emptyText="" />}
       <p>
         <Link href={href} className={MORE}>
           {more}
@@ -96,8 +97,7 @@ function ExcerptSection({ excerpt: e }: { excerpt: Excerpt }) {
     <SectionShell label={e.title}>
       <div className={e.imageSrc ? "grid items-center gap-6 md:grid-cols-[2fr_3fr] md:gap-12" : undefined}>
         {e.imageSrc && (
-          // eslint-disable-next-line @next/next/no-img-element -- PUBLIC cms image through the gated file route
-          <img src={e.imageSrc} alt={e.imageAlt} className="aspect-[4/3] w-full rounded-md object-cover" loading="lazy" />
+          <SiteImage src={e.imageSrc} alt={e.imageAlt} sizes="(min-width: 768px) 28rem, 100vw" className="aspect-[4/3] w-full object-cover object-top" />
         )}
         <div className="grid max-w-prose min-w-0 grid-cols-1 gap-3">
           <h2 className="text-2xl font-bold break-words text-primary md:text-[2rem]">{e.title}</h2>
@@ -113,6 +113,41 @@ function ExcerptSection({ excerpt: e }: { excerpt: Excerpt }) {
   );
 }
 
+/** The school's own photo across the page, uncovered; the name and the two things parents need stand below it. */
+function PhotoHero({ schoolName, place, phone, photo }: { schoolName: string; place: string | null; phone: string | null; photo: { src: string; alt: string } }) {
+  return (
+    <section className="bg-sky-band">
+      <SiteImage src={photo.src} alt={photo.alt} priority sizes="100vw" className="aspect-[4/3] w-full object-cover sm:aspect-[2/1] lg:aspect-auto lg:h-[min(62vh,38rem)]" />
+      <div className="mx-auto flex max-w-6xl flex-col gap-5 px-4 py-7 md:py-9 lg:flex-row lg:items-center lg:justify-between lg:gap-12">
+        <div className="min-w-0">
+          <h1 className="text-[2.3rem] leading-[1.05] font-bold text-balance break-words text-primary md:text-5xl">{schoolName}</h1>
+          {place && <p className="mt-2 text-xl">{place}</p>}
+        </div>
+        <HeroLinks phone={phone} />
+      </div>
+    </section>
+  );
+}
+
+function HeroLinks({ phone }: { phone: string | null }) {
+  return (
+    <p className="flex shrink-0 flex-wrap gap-3">
+      <Link href="/admissions#enquiry" className={`${BUTTON} bg-primary text-primary-foreground hover:bg-primary/90`}>
+        Admission enquiry
+      </Link>
+      {phone ? (
+        <a href={`tel:${phone.replace(/[^\d+]/g, "")}`} className={`${BUTTON} bg-background text-primary hover:bg-background/80`}>
+          <Phone aria-hidden="true" className="size-4" /> {phone}
+        </a>
+      ) : (
+        <Link href="/contact" className={`${BUTTON} bg-background text-primary hover:bg-background/80`}>
+          Contact the office
+        </Link>
+      )}
+    </p>
+  );
+}
+
 /** Without a photo: the name on a morning sky, and the drawing across the full width below it. */
 function DrawnHero({ schoolName, place, phone }: { schoolName: string; place: string | null; phone: string | null }) {
   return (
@@ -122,20 +157,7 @@ function DrawnHero({ schoolName, place, phone }: { schoolName: string; place: st
           <h1 className="text-[2.6rem] leading-[1.05] font-bold text-balance break-words text-primary md:text-6xl">{schoolName}</h1>
           {place && <p className="mt-2 text-xl">{place}</p>}
         </div>
-        <p className="flex flex-wrap gap-3">
-          <Link href="/admissions#enquiry" className={`${BUTTON} bg-primary text-primary-foreground hover:bg-primary/90`}>
-            Admission enquiry
-          </Link>
-          {phone ? (
-            <a href={`tel:${phone.replace(/[^\d+]/g, "")}`} className={`${BUTTON} bg-background text-primary hover:bg-background/80`}>
-              <Phone aria-hidden="true" className="size-4" /> {phone}
-            </a>
-          ) : (
-            <Link href="/contact" className={`${BUTTON} bg-background text-primary hover:bg-background/80`}>
-              Contact the office
-            </Link>
-          )}
-        </p>
+        <HeroLinks phone={phone} />
       </div>
       <SchoolScene schoolName={schoolName} className="mt-2 block h-64 w-full sm:h-80 md:-mt-4 md:h-[25rem]" />
     </section>

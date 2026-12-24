@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { MapPin } from "lucide-react";
+import type { DateParts } from "./date-block";
+import { SiteImage } from "./site-image";
 
 export type PostListItem = {
   href: string;
@@ -7,6 +9,8 @@ export type PostListItem = {
   summary: string | null;
   dateLabel: string;
   dateTime: string;
+  /** The date in pieces, for the calendar leaf and the month headings. */
+  parts?: DateParts;
   pinned: boolean;
   imageSrc?: string | null;
   location?: string | null;
@@ -44,8 +48,7 @@ export function PostList({ items, emptyText }: { items: PostListItem[]; emptyTex
             </div>
           </div>
           {p.imageSrc && (
-            // eslint-disable-next-line @next/next/no-img-element -- PUBLIC cms image through the gated file route
-            <img src={p.imageSrc} alt="" className="aspect-[4/3] w-24 shrink-0 rounded-md object-cover sm:w-40" loading="lazy" />
+            <SiteImage src={p.imageSrc} alt="" sizes="10rem" className="aspect-[4/3] w-24 shrink-0 object-cover sm:w-40" />
           )}
         </li>
       ))}

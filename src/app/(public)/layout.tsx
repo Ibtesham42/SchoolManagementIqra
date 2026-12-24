@@ -9,8 +9,8 @@ import { contactProfile, fileSrc, socialLinks } from "./site-data";
 
 /** Titles read "Page · School name" (the name comes from settings). */
 export async function generateMetadata(): Promise<Metadata> {
-  const { name } = await getSchoolProfilePublic();
-  return { title: { default: name, template: `%s · ${name}` } };
+  const { name, logoFileId } = await getSchoolProfilePublic();
+  return { title: { default: name, template: `%s · ${name}` }, ...(logoFileId ? { icons: { icon: fileSrc(logoFileId), apple: fileSrc(logoFileId) } } : {}) };
 }
 
 /**

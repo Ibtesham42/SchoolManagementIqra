@@ -150,7 +150,7 @@ describe("public pages (source)", () => {
   });
 
   it("the system pages exist as routes and the old placeholder home is gone", () => {
-    for (const slug of SYSTEM_PAGES.map((p) => p.slug).filter((s) => s !== "home")) expect(read(join(ROOT, "src", "app", "(public)", slug, "page.tsx")), slug).toContain(`slug="${slug}"`);
+    for (const slug of SYSTEM_PAGES.map((p) => p.slug).filter((s) => s !== "home")) expect(read(join(ROOT, "src", "app", "(public)", slug, "page.tsx")), slug).toMatch(slug === "contact" ? /getPublishedPage\("contact"\)/ : new RegExp(`slug="${slug}"`));
     expect(() => statSync(join(ROOT, "src", "app", "page.tsx"))).toThrow();
     expect(read(join(ROOT, "src", "app", "(public)", "layout.tsx"))).toContain('<main id="main"');
     expect(read(join(ROOT, "src", "app", "(public)", "verify", "page.tsx"))).not.toContain("<main");

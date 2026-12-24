@@ -7,6 +7,7 @@ import { DownloadsSection } from "@/components/public/sections/downloads-section
 import { GallerySection } from "@/components/public/sections/gallery-section";
 import { HeroSection } from "@/components/public/sections/hero-section";
 import { HighlightsSection } from "@/components/public/sections/highlights-section";
+import { MediaRow } from "@/components/public/sections/media-row";
 import { PostsSection } from "@/components/public/sections/posts-section";
 import { TextSection } from "@/components/public/sections/text-section";
 import { contactProfile, fileSrc, POST_AREA, POST_LABEL } from "./site-data";
@@ -17,18 +18,22 @@ type C<T> = T & Record<string, unknown>;
 /**
  * Phase 8C-M1 — a published page's sections, in order. Content was re-validated against its schema when the snapshot was
  * read (cms.public toPublicPage), so only known types with valid content reach here. Data sections read published rows
- * only (cached). `ownH1`: the first section is a banner, whose heading is the page's h1.
+ * only (cached). A banner that comes first is the page's h1 (unless `notFirst`). `layout`: the system page being shown.
  */
-export async function PageSections({ sections }: { sections: Section[] }) {
+export async function PageSections({ sections, layout, notFirst }: { sections: Section[]; layout?: string; notFirst?: boolean }) {
   const [profile, site] = await Promise.all([getSchoolProfilePublic(), getWebsiteSettingsPublic()]);
   const tz = profile.timezone;
+  // On Facilities every later banner is one facility; its photo changes sides from one to the next.
+  const rowNo = (i: number) => sections.slice(0, i).filter((s, j) => j > 0 && s.type === "hero").length;
   const out = await Promise.all(
     sections.map(async (s, i) => {
       const key = `${i}-${s.type}`;
       switch (s.type) {
         case "hero": {
           const c = s.content as C<{ heading: string; subheading?: string; imageFileId?: string; imageAlt?: string; cta?: { label: string; href: string } }>;
-          return <HeroSection key={key} heading={c.heading} subheading={c.subheading} imageSrc={c.imageFileId ? fileSrc(c.imageFileId) : undefined} imageAlt={c.imageAlt} cta={c.cta} first={i === 0} />;
+          const imageSrc = c.imageFileId ? fileSrc(c.imageFileId) : undefined;
+          if (layout === "facilities" && i > 0) return <MediaRow key={key} heading={c.heading} text={c.subheading} imageSrc={imageSrc} imageAlt={c.imageAlt} cta={c.cta} flip={rowNo(i) % 2 === 1} />;
+          return <HeroSection key={key} heading={c.heading} subheading={c.subheading} imageSrc={imageSrc} imageAlt={c.imageAlt} cta={c.cta} first={i === 0 && !notFirst} />;
         }
         case "rich_text": {
           const c = s.content as C<{ heading?: string; body: string }>;
@@ -36,7 +41,7 @@ export async function PageSections({ sections }: { sections: Section[] }) {
         }
         case "highlights": {
           const c = s.content as C<{ heading?: string; items: { title: string; text: string }[] }>;
-          return <HighlightsSection key={key} heading={c.heading} items={c.items} />;
+          return <HighlightsSection key={key} heading={c.heading} items={c.items} layout={layout === "academics" ? "rows" : layout === "staff" ? "names" : "columns"} />;
         }
         case "latest_posts": {
           const c = s.content as C<{ heading?: string; kind: "NOTICE" | "NEWS" | "EVENT"; count: number }>;

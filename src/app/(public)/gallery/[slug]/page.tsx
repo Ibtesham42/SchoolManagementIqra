@@ -5,13 +5,15 @@ import { getPublishedAlbum } from "@/modules/cms/cms.public";
 import { formatDateOnly } from "@/lib/format";
 import { PageHeading } from "@/components/public/page-heading";
 import { PhotoGrid } from "@/components/public/photo-grid";
+import { publicMetadata } from "../../page-meta";
 import { fileSrc } from "../../site-data";
 
 type Props = { params: Promise<{ slug: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const album = await getPublishedAlbum((await params).slug);
-  return album ? { title: album.title, description: album.description ?? undefined } : { title: "Gallery" };
+  if (!album) return { title: "Gallery" };
+  return publicMetadata({ path: `/gallery/${album.slug}`, title: album.title, description: album.description, image: album.images[0] ? fileSrc(album.images[0].fileId) : null });
 }
 
 /** Phase 8C-M2 — one published album at /gallery/<slug>; unpublished or unknown → 404. */

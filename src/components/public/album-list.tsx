@@ -1,22 +1,22 @@
 import Link from "next/link";
+import { SiteImage } from "./site-image";
 
 export type AlbumCard = { href: string; title: string; imageSrc: string | null; imageAlt: string; meta: string };
 
-/** Phase 8C-M2 — published albums: two columns on phones, up to four on desktop. The cover's description is its alt. */
+/** Published albums: the newest one large, the others beside and below it. The cover's description is its alt. */
 export function AlbumList({ albums, emptyText }: { albums: AlbumCard[]; emptyText: string }) {
-  if (albums.length === 0) return <p className="text-muted-foreground">{emptyText}</p>;
+  if (albums.length === 0) return <p className="text-lg">{emptyText}</p>;
   return (
-    <ul className="grid grid-cols-1 gap-x-5 gap-y-7 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-      {albums.map((a) => (
-        <li key={a.href}>
-          <Link href={a.href} className="group block rounded-md focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none">
+    <ul className="grid grid-cols-1 gap-x-5 gap-y-8 min-[420px]:grid-cols-2 lg:grid-cols-4">
+      {albums.map((a, i) => (
+        <li key={a.href} className={i === 0 ? "min-[420px]:col-span-2 lg:row-span-2" : undefined}>
+          <Link href={a.href} className="group block focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:outline-none">
             {a.imageSrc ? (
-              // eslint-disable-next-line @next/next/no-img-element -- PUBLIC cms image through the gated file route
-              <img src={a.imageSrc} alt={a.imageAlt} className="aspect-[4/3] w-full rounded-md object-cover" loading="lazy" />
+              <SiteImage src={a.imageSrc} alt={a.imageAlt} priority={i === 0} sizes={i === 0 ? "(min-width: 1024px) 36rem, 100vw" : "(min-width: 1024px) 18rem, 50vw"} className="aspect-[4/3] w-full object-cover" />
             ) : (
-              <span aria-hidden="true" className="block aspect-[4/3] w-full rounded-md bg-muted" />
+              <span aria-hidden="true" className="block aspect-[4/3] w-full bg-muted" />
             )}
-            <span className="mt-2.5 block font-semibold break-words group-hover:underline">{a.title}</span>
+            <span className={`mt-2.5 block font-display leading-tight font-semibold break-words text-primary group-hover:underline group-hover:underline-offset-4 ${i === 0 ? "text-2xl" : "text-lg"}`}>{a.title}</span>
             {a.meta && <span className="block text-sm text-muted-foreground">{a.meta}</span>}
           </Link>
         </li>

@@ -4,12 +4,18 @@ import { sessionCookieName } from "@/lib/auth/session";
 import { NotFoundError } from "@/lib/errors";
 import { jsonError, privateFileResponse } from "@/lib/http/file-response";
 import { anonymousFileMisses } from "@/lib/http/public-file-guards";
+import { shrinkImage } from "@/lib/images/photo";
+import { TtlCache } from "@/lib/ttl-cache";
 import { hitLocal, RULES } from "@/lib/rate-limit";
 import { hasPermission } from "@/lib/rbac/authorize";
 import { isPublishedCmsFile } from "@/modules/cms/cms.public";
 import { readStoredFile } from "@/modules/files/files.service";
 
 export const dynamic = "force-dynamic";
+
+/** ?w= for photos on small screens: these widths only, so one photo has at most two extra copies. Any other value → original. */
+const IMAGE_WIDTHS = new Set(["480", "960"]);
+const smallCopies = new TtlCache<Buffer>(5 * 60_000, 120);
 
 const INLINE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "application/pdf"]);
 
@@ -22,7 +28,7 @@ const INLINE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "applicat
  * probes never reach the database. Requests without a session cookie don't touch the session table.
  * S-10: files that aren't publicly readable go through privateFileResponse (PDF = sandboxed attachment).
  */
-export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!/^[a-z0-9]{10,64}$/i.test(id)) return notFound();
   if (!hitLocal(RULES.filesPerIp, await clientIpHash()).allowed) {
@@ -32,12 +38,18 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   if (!hasSession && anonymousFileMisses.has(id)) return notFound();
   const ctx = hasSession ? await getAuthContext().catch(() => null) : null;
   try {
-    const file = await readStoredFile(ctx, id);
+    let file = await readStoredFile(ctx, id);
     if (!file.publiclyReadable) return privateFileResponse(file);
     // Phase 8B-M2 publication gate: a website file (cms.*) is public only while the content using it is published.
     // CMS staff (cms.read) may preview drafts; everyone else gets the same 404 as a missing file.
     const cmsFile = file.purpose.startsWith("cms.");
     if (cmsFile && !(ctx && !ctx.portal && hasPermission(ctx, "cms.read")) && !(await isPublishedCmsFile(id))) throw new NotFoundError("File not found.");
+    // Only now that this visitor may read the file: a smaller copy, if one was asked for.
+    const w = new URL(request.url).searchParams.get("w");
+    if (w && IMAGE_WIDTHS.has(w) && file.mimeType.startsWith("image/")) {
+      const small = await smallCopy(file.sha256, file.bytes, Number(w));
+      if (small) file = { ...file, bytes: small, mimeType: "image/webp", sha256: `${w}-${file.sha256}`, originalName: file.originalName.replace(/\.[^.]*$/, "") + ".webp" };
+    }
     const disposition = INLINE_TYPES.has(file.mimeType) ? "inline" : "attachment";
     const asciiName = file.originalName.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "");
     return new Response(new Uint8Array(file.bytes), {
@@ -60,6 +72,20 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     }
     console.error("file download failed", e instanceof Error ? e.name : "unknown");
     return jsonError(503, "INTERNAL", "File unavailable.");
+  }
+}
+
+/** The cached or freshly made copy; null (→ the original is sent) if it can't be made. */
+async function smallCopy(sha256: string, bytes: Uint8Array, width: number): Promise<Buffer | null> {
+  const key = `${sha256}:${width}`;
+  const hit = smallCopies.get(key);
+  if (hit) return hit;
+  try {
+    const made = await shrinkImage(bytes, width);
+    smallCopies.set(key, made);
+    return made;
+  } catch {
+    return null;
   }
 }
 

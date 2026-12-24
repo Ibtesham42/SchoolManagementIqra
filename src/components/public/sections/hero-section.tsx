@@ -1,3 +1,4 @@
+import { SiteImage } from "../site-image";
 import { SiteLink } from "../site-link";
 
 export type HeroProps = {
@@ -19,8 +20,7 @@ export function HeroSection({ heading, subheading, imageSrc, imageAlt, cta, firs
     <section className="on-navy bg-primary text-primary-foreground">
       <div className={`mx-auto max-w-6xl ${imageSrc ? "md:grid md:grid-cols-2" : ""}`}>
         {imageSrc && (
-          // eslint-disable-next-line @next/next/no-img-element -- PUBLIC cms image through the gated file route
-          <img src={imageSrc} alt={imageAlt ?? ""} className="aspect-[3/2] w-full object-cover md:order-2 md:aspect-auto md:h-full md:max-h-[30rem] md:min-h-80" fetchPriority={first ? "high" : "auto"} loading={first ? "eager" : "lazy"} />
+          <SiteImage src={imageSrc} alt={imageAlt ?? ""} priority={first} sizes="(min-width: 768px) 50vw, 100vw" className="aspect-[3/2] w-full object-cover md:order-2 md:aspect-auto md:h-full md:max-h-[30rem] md:min-h-80" />
         )}
         <div className="grid min-w-0 content-center gap-4 px-4 py-9 md:py-16 md:pr-10">
           <H className="max-w-2xl text-3xl leading-tight font-bold text-balance break-words md:text-5xl">{heading}</H>

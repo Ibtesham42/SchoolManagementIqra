@@ -1,33 +1,26 @@
-import type { Metadata } from "next";
 import { formStamp } from "@/modules/enquiries/enquiries.rules";
+import { getPublishedPage, listPublishedDownloads } from "@/modules/cms/cms.public";
+import { DownloadsSection } from "@/components/public/sections/downloads-section";
 import { CmsPageView, cmsPageMetadata } from "../cms-page-view";
-import { EnquiryForm } from "./enquiry-form";
+import { fileSrc } from "../site-data";
+import { EnquirySection } from "./enquiry-section";
 
-export async function generateMetadata(): Promise<Metadata> {
-  return cmsPageMetadata("admissions", "Admissions");
-}
+export const generateMetadata = () => cmsPageMetadata("admissions", "Admissions");
 
 /**
- * Phase 8C-M1 — public /admissions (system page; published snapshot only). Phase 8C-M3 — followed by the admission
- * enquiry form (stored for the admission office; no account needed). The stamp is signed on every render.
+ * Phase 8C-M1 — public /admissions (system page; published snapshot only), then the published documents filed under an
+ * "Admission…" category (unless the page already lists downloads), then the admission enquiry form (8C-M3; stored for the
+ * admission office, no account needed). The stamp is signed on every render.
  */
-export default function AdmissionsPage() {
+export default async function AdmissionsPage() {
+  const [page, downloads] = await Promise.all([getPublishedPage("admissions"), listPublishedDownloads()]);
+  const papers = page?.sections.some((s) => s.type === "downloads") ? [] : downloads.filter((d) => /admission/i.test(d.category ?? ""));
+  const hasMore = (page?.sections.length ?? 0) > 0 || papers.length > 0;
   return (
     <>
-      <CmsPageView slug="admissions" fallbackTitle="Admissions" />
-      <section aria-labelledby="enquiry" className="border-t bg-muted">
-        <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-6 px-4 py-9 md:py-14 lg:grid-cols-[1fr_2fr] lg:gap-12">
-          <div>
-            <h2 id="enquiry" className="scroll-mt-4 text-2xl font-bold text-primary md:text-[1.75rem]">
-              Admission enquiry
-            </h2>
-            <p className="mt-2 max-w-prose text-muted-foreground">Send your details and the admission office will contact you.</p>
-          </div>
-          <div className="rounded-md border bg-background p-4 sm:p-6">
-            <EnquiryForm stamp={formStamp()} />
-          </div>
-        </div>
-      </section>
+      <CmsPageView slug="admissions" fallbackTitle="Admissions" jump={hasMore ? { href: "#enquiry", label: "Go to the enquiry form" } : undefined} />
+      {papers.length > 0 && <DownloadsSection heading="Forms and documents" rows={papers.map((d) => ({ href: fileSrc(d.fileId), title: d.title, description: d.description }))} />}
+      <EnquirySection stamp={formStamp()} heading="Admission enquiry" text="Send your details and the admission office will contact you." />
     </>
   );
 }

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { getSchoolName } from "@/modules/settings/settings.public";
+import { PageHeading } from "@/components/public/page-heading";
 import { VerifyForm } from "./verify-form";
 
 export const metadata: Metadata = {
@@ -13,23 +13,19 @@ export const metadata: Metadata = {
 export default async function VerifyPage() {
   const schoolName = await getSchoolName();
   return (
-    <div className="flex flex-1 items-start justify-center bg-muted px-4 py-8 sm:items-center md:py-14">
-      <div className="w-full max-w-md rounded-md border bg-card p-5 sm:p-7">
-        <p className="text-sm font-medium text-primary">{schoolName}</p>
-        <h1 className="mt-1 text-[1.75rem] leading-tight font-bold text-primary">Verify a document</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Enter the verification code printed at the bottom of the certificate or document. The check shows only whether the document is genuine — never the
-          holder&apos;s personal details.
-        </p>
-        <div className="mt-5">
+    <>
+      <PageHeading title="Verify a document" intro={`Check that a certificate, receipt or report card was really issued by ${schoolName}.`} />
+      <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-9 px-4 py-9 md:grid-cols-2 md:gap-16 md:py-14">
+        <div className="max-w-md min-w-0">
           <VerifyForm />
         </div>
-        <p className="mt-6 text-sm">
-          <Link href="/" className="inline-flex min-h-11 items-center text-primary underline-offset-4 hover:underline">
-            Back to the home page
-          </Link>
-        </p>
+        <div className="max-w-prose">
+          <h2 className="text-xl font-bold">Where is the code?</h2>
+          <p className="mt-1.5">It is printed at the bottom of the document. Type it exactly as you see it.</p>
+          <h2 className="mt-5 text-xl font-bold">What will you see?</h2>
+          <p className="mt-1.5">Only whether the document is genuine. Personal details of the holder are never shown.</p>
+        </div>
       </div>
-    </div>
+    </>
   );
 }

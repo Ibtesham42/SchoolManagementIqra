@@ -124,3 +124,28 @@ export function menuParentError(parent: { location: string; parentId: string | n
   if (parent.parentId) return "Menus have two levels at most.";
   return null;
 }
+
+// ───────────────────────────── Public search ─────────────────────────────
+
+const fold = (s: string) => s.normalize("NFKC").toLowerCase();
+
+/** Pure: the words of a search, at most 6 (from the first 80 characters). Works for Hindi as well as English. */
+export function searchTokens(query: string): string[] {
+  return [...new Set(fold(query.slice(0, 80)).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean))].slice(0, 6);
+}
+
+/** Pure: the entries that contain every word, those with all the words in the title first; otherwise the order is kept. */
+export function rankMatches<T extends { title: string; text: string }>(entries: readonly T[], tokens: readonly string[]): T[] {
+  if (tokens.length === 0) return [];
+  const inTitle: T[] = [];
+  const inText: T[] = [];
+  for (const e of entries) {
+    const title = fold(e.title);
+    if (tokens.every((t) => title.includes(t))) inTitle.push(e);
+    else {
+      const all = `${title} ${fold(e.text)}`;
+      if (tokens.every((t) => all.includes(t))) inText.push(e);
+    }
+  }
+  return [...inTitle, ...inText];
+}

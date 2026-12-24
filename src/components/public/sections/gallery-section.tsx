@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SiteImage } from "../site-image";
 import { SectionShell } from "./section-shell";
 
 export type AlbumTile = { href: string; title: string; imageSrc: string | null; imageAlt: string };
@@ -14,8 +15,7 @@ export function GallerySection({ heading, albums }: { heading?: string; albums: 
             <li key={a.href}>
               <Link href={a.href} className="group block rounded-md focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none">
                 {a.imageSrc ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- PUBLIC cms image through the gated file route
-                  <img src={a.imageSrc} alt={a.imageAlt} className="aspect-[4/3] w-full rounded-md object-cover" loading="lazy" />
+                  <SiteImage src={a.imageSrc} alt={a.imageAlt} sizes="(min-width: 1024px) 18rem, 50vw" className="aspect-[4/3] w-full object-cover" />
                 ) : (
                   <span aria-hidden="true" className="block aspect-[4/3] w-full rounded-md bg-muted" />
                 )}

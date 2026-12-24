@@ -213,7 +213,9 @@ describe("source checks", () => {
     expect(f).toMatch(/aria-hidden="true"/);
     expect(f).toMatch(/name="website" tabIndex=\{-1\}/);
     expect(f).toMatch(/name="formStamp"/);
-    expect(read("src", "app", "(public)", "admissions", "page.tsx")).toMatch(/<EnquiryForm stamp=\{formStamp\(\)\} \/>/);
+    // Both pages that show the form sign a stamp on every render.
+    for (const page of ["admissions", "contact"]) expect(read("src", "app", "(public)", page, "page.tsx"), page).toMatch(/<EnquirySection [^>]*stamp=\{formStamp\(\)\}/);
+    expect(read("src", "app", "(public)", "admissions", "enquiry-section.tsx")).toContain("<EnquiryForm stamp={stamp} />");
   });
 
   it("no retention purge is wired up yet (P8-O4: criteria to the owner first)", () => {

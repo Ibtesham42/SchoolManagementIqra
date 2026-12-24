@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+- **Public website, page by page (2026-12-24):** each page has its own layout (letter for the Principal, month register for notices, calendar leaves for events, lead story for news, alternating photos for facilities, class table, staff list); photo viewer with keys and swipe; `/search` over published titles, summaries and page text; the enquiry form also on `/contact`; 404 and error screens inside the website frame; descriptions, share previews, `robots.txt`, `sitemap.xml` and a tab icon; `?w=480|960` smaller copies of PUBLIC images. Events page: "All events" became "Earlier events", so a coming event is listed once. No database change.
 - **Public website design (2026-12-24):** a drawn school with the school's own name on its board until a photo is published, a notice board of pinned sheets, Baloo 2 and Mukta type (Latin and Devanagari, served by the app), and no empty contact section.
 - **Production backup (2026-12-24):** daily encrypted database backup from the owner's laptop (`scripts/production/setup-backup.ps1`), with a check and a guarded restore. Uploaded files are not included yet.
 - **Staff area design (2026-12-24):** navy theme for every ERP screen, menu grouped by area (sidebar and phone), the phone menu scrolls, and a home page with real numbers, common tasks and first steps for a new school. New staff sign-in screen.
