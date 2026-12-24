@@ -34,9 +34,39 @@ export interface DrillDeps {
 
 const TABLES: readonly string[] = APP_TABLES_IN_FK_ORDER;
 
-async function checksum(c: DrillClient, table: string): Promise<string> {
+export async function checksum(c: DrillClient, table: string): Promise<string> {
   const { rows } = await c.query<{ n: string; md5: string | null }>(`SELECT count(*)::text AS n, md5(string_agg(t::text, '|' ORDER BY t::text)) AS md5 FROM "${table}" t`);
   return `${rows[0].n}:${rows[0].md5 ?? "empty"}`;
+}
+
+/** Puts a backup into EMPTY, migrated tables, in one transaction. The caller has checked the target. */
+export async function restoreTables(dst: DrillClient, backup: Record<string, unknown[]>): Promise<void> {
+  await dst.query("BEGIN");
+  try {
+    for (const t of TABLES) {
+      if (!backup[t].length) continue;
+      const deferred = DEFERRED_FK_COLUMNS[t as keyof typeof DEFERRED_FK_COLUMNS] ?? [];
+      const rows = backup[t].map((r) => {
+        const row = r as Record<string, unknown>;
+        const set = deferred.filter((c) => row[c] != null);
+        return set.length ? { ...row, ...Object.fromEntries(set.map((c) => [c, null])) } : row;
+      });
+      await dst.query(`INSERT INTO "${t}" SELECT * FROM json_populate_recordset(NULL::"${t}", $1::json)`, [toDrillJson(rows)]);
+    }
+    // Backward foreign keys (the user ↔ employee cycle): set once every referenced row exists.
+    for (const [t, cols] of Object.entries(DEFERRED_FK_COLUMNS)) {
+      for (const c of cols ?? []) {
+        const linked = backup[t].filter((r) => (r as Record<string, unknown>)[c] != null).map((r) => ({ id: (r as { id: unknown }).id, [c]: (r as Record<string, unknown>)[c] }));
+        if (!linked.length) continue;
+        await dst.query(`UPDATE "${t}" AS d SET "${c}" = s."${c}" FROM json_populate_recordset(NULL::"${t}", $1::json) s WHERE d."id" = s."id"`, [toDrillJson(linked)]);
+      }
+    }
+    await dst.query(`SELECT setval(pg_get_serial_sequence('audit_log','id'), COALESCE((SELECT max(id) FROM audit_log), 0) + 1, false)`);
+    await dst.query("COMMIT");
+  } catch (e) {
+    await dst.query("ROLLBACK");
+    throw e;
+  }
 }
 
 export async function runDrill(argv: string[], deps: DrillDeps): Promise<boolean> {
@@ -83,32 +113,7 @@ export async function runDrill(argv: string[], deps: DrillDeps): Promise<boolean
 
     // 2. Restore — one transaction on the TARGET
     const t1 = Date.now();
-    await dst.query("BEGIN");
-    try {
-      for (const t of TABLES) {
-        if (!backup[t].length) continue;
-        const deferred = DEFERRED_FK_COLUMNS[t as keyof typeof DEFERRED_FK_COLUMNS] ?? [];
-        const rows = backup[t].map((r) => {
-          const row = r as Record<string, unknown>;
-          const set = deferred.filter((c) => row[c] != null);
-          return set.length ? { ...row, ...Object.fromEntries(set.map((c) => [c, null])) } : row;
-        });
-        await dst.query(`INSERT INTO "${t}" SELECT * FROM json_populate_recordset(NULL::"${t}", $1::json)`, [toDrillJson(rows)]);
-      }
-      // Backward foreign keys (the user ↔ employee cycle): set once every referenced row exists.
-      for (const [t, cols] of Object.entries(DEFERRED_FK_COLUMNS)) {
-        for (const c of cols ?? []) {
-          const linked = backup[t].filter((r) => (r as Record<string, unknown>)[c] != null).map((r) => ({ id: (r as { id: unknown }).id, [c]: (r as Record<string, unknown>)[c] }));
-          if (!linked.length) continue;
-          await dst.query(`UPDATE "${t}" AS d SET "${c}" = s."${c}" FROM json_populate_recordset(NULL::"${t}", $1::json) s WHERE d."id" = s."id"`, [toDrillJson(linked)]);
-        }
-      }
-      await dst.query(`SELECT setval(pg_get_serial_sequence('audit_log','id'), COALESCE((SELECT max(id) FROM audit_log), 0) + 1, false)`);
-      await dst.query("COMMIT");
-    } catch (e) {
-      await dst.query("ROLLBACK");
-      throw e;
-    }
+    await restoreTables(dst, backup);
     deps.log(`restore: committed in ${Date.now() - t1} ms`);
 
     // 3. Verify
